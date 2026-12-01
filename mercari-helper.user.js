@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.64
+// @version      5.65
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -2264,6 +2264,12 @@
     // 关掉这个标签页 = 放弃这次队列，下次回来重新设置
     window.addEventListener('pagehide', () => { if (busy) GM_setValue(QUEUE, null); });
     const qgap = () => { const g = GM_getValue('mbr_qgap', { min: 10, max: 10 }); return rand(g.min, g.max) * 1000; };
+    function skipReport(q) {
+      const sk = q.skips || []; if (!sk.length) return;
+      const A = sk.filter(x => x.kind === 'check'), B = sk.filter(x => x.kind !== 'check');
+      if (A.length) log(`【需核对 ${A.length} 件】新的可能已出品，请逐个看一下：\n` + A.map(x => `  ${location.origin}/item/${x.id}  ${x.msg}`).join('\n'));
+      if (B.length) log(`【安全跳过 ${B.length} 件】什么都没改，可以以后重新跑：\n` + B.map(x => `  ${x.id}  ${x.msg}`).join('\n'));
+    }
     // 派一件后台任务并等结果
     async function runJob(op, id, phase, url, active, limitSec, extra = {}) {
       const token = Math.random().toString(36).slice(2);
@@ -2286,7 +2292,7 @@
           const q = getQ(); showQ();
           if (!q || !q.running) break;
           if (q.i >= q.ids.length) {
-            setQ({ ...q, running: false }); log(`${q.label} 完成：成功 ${q.ok}，失败/跳过 ${q.ng}`); showQ();
+            setQ({ ...q, running: false }); log(`${q.label} 完成：成功 ${q.ok}，失败/跳过 ${q.ng}`); skipReport(q); showQ();
             break;
           }
           const id = q.ids[q.i];
@@ -2340,23 +2346,36 @@
             if (q2.i + 1 < q2.ids.length) await sleep(qgap());
             continue;
           }
-          const token = Math.random().toString(36).slice(2);
           const first = { relist: 'clone', 'del-stopped': 'run', 'del-sold': 'run' }[q.op];
-          setJob({ op: q.op, id, phase: first, token });
           const url = { relist: '/item/' + id, 'del-stopped': '/sell/edit/' + id, 'del-sold': '/transaction/' + id }[q.op];
-          const tab = GM_openInTab(location.origin + url, { active: q.op === 'relist', insert: true });
           const limit = q.op === 'relist' ? 240 : 60;
-          var res = null;
-          for (let t = 0; t < limit; t++) {
-            await sleep(1000);
-            const jj = getJob();
-            if (jj && jj.token === token && (jj.phase === 'done' || jj.phase === 'error')) { res = jj; break; }
-            if (!getQ()?.running) break;
+          // 出错先重试（最多再试 2 次）。再出品只有「还没开始填表」时才重试——填了表/提交了就绝不重来，免得出两件一样的
+          let res = null, ok = false, reached = first, stopped = false;
+          for (let att = 0; att < 3; att++) {
+            if (att) { log(`${id}：第 ${att + 1} 次尝试…`); await sleep(15000); if (!getQ()?.running) { stopped = true; break; } }
+            const token = Math.random().toString(36).slice(2);
+            setJob({ op: q.op, id, phase: first, token });
+            const tab = GM_openInTab(location.origin + url, { active: q.op === 'relist', insert: true });
+            res = null; reached = first;
+            for (let t = 0; t < limit; t++) {
+              await sleep(1000);
+              const jj = getJob();
+              if (jj && jj.token === token) {
+                if (jj.phase === 'done' || jj.phase === 'error') { res = jj; break; }
+                reached = jj.phase;
+              }
+              if (!getQ()?.running) break;
+            }
+            if (!res && !getQ()?.running) { try { tab.close(); } catch (e) {} stopped = true; break; }
+            ok = !!res && res.phase === 'done';
+            if (ok) break;
+            try { tab.close(); } catch (e) {}
+            if (q.op === 'relist' && reached !== 'clone') break;   // 已经开始填表/提交，不重试
+            if (q.op === 'relist' && await checkStatus(id) === 'stopped') break;   // 旧的已经停了（可能其实成功了），不重试
           }
-          if (!res && !getQ()?.running) { try { tab.close(); } catch (e) {} break; }
-          let ok = res && res.phase === 'done';
-          if (!res) { try { tab.close(); } catch (e) {} }
-          // 再出品报失败/超时时，直接核实旧商品是不是已经停止了；已停止就算成功，继续下一件
+          if (stopped) break;
+          let kind = '';   // '' 成功；skip 安全跳过；check 需核对
+          // 再出品失败/超时：核实旧商品是不是已经停止了；已停止就算成功
           if (!ok && q.op === 'relist') {
             log(`${id}：${res ? res.msg : '超时'}，核实实际状态…`);
             const st = await checkStatus(id);
@@ -2364,11 +2383,14 @@
             if (st === 'stopped' && wasPublic) {
               ok = true;
               res = { ...(res || {}), phase: 'done', msg: '核实：旧的已停止，算成功' };
-              try { tab.close(); } catch (e) {}
+            } else if (reached === 'clone') {
+              kind = 'skip';
+              res = { ...(res || {}), phase: 'error', msg: `重试 3 次都没成功（还没开始填表，什么都没改），跳过` };
             } else {
-              res = { ...(res || {}), phase: 'error', msg: `核实：旧的还是${st === 'public' ? '出品中' : '未知状态'}，请看那个标签页（没找到/没确认成功）` };
+              kind = 'check';
+              res = { ...(res || {}), phase: 'error', msg: `新的可能已经出品了，但旧的还是${st === 'public' ? '出品中' : '未知状态'}。不重试，跳过，请核对` };
             }
-          }
+          } else if (!ok) kind = 'skip';
           log(`${id}：${res ? res.msg : '超时，跳过'}`);
           const tr = (res || getJob() || {}).trace;
           if (tr && tr.length) log('  步骤：\n  ' + tr.join('\n  '));
@@ -2380,11 +2402,13 @@
             GM_setValue(DB, d);
             selected.delete(id);
           }
-          const q2 = getQ();
-          setQ({ ...q2, i: q2.i + 1, ok: q2.ok + (ok ? 1 : 0), ng: q2.ng + (ok ? 0 : 1) });
-          if (!ok && res && /找不到|没确认|没变化|不可用|没成功|没有填好/.test(res.msg)) {
+          const q2 = getQ(); if (!q2) break;
+          const skips = (q2.skips || []).concat(ok ? [] : [{ id, kind, msg: res ? res.msg : '超时' }]);
+          const cf = ok ? 0 : (q2.cf || 0) + 1;
+          setQ({ ...q2, i: q2.i + 1, ok: q2.ok + (ok ? 1 : 0), ng: q2.ng + (ok ? 0 : 1), skips, cf });
+          if (cf >= 3) {
             setQ({ ...getQ(), running: false });
-            log('⚠ 出现异常，队列已暂停。看一下那个标签页，处理后点「继续队列」。');
+            log('⚠ 连续 3 件失败，队列已暂停（可能断网、登录掉了或网站改版）。检查一下后点「继续队列」。');
             break;
           }
           render();
@@ -2974,7 +2998,11 @@
         while (true) {
           const q = getQ(); showQ();
           if (!q || !q.running) break;
-          if (q.i >= q.ids.length) { setQ({ ...q, running: false }); log(`${q.label} 完成：成功 ${q.ok}，失败 ${q.ng}`); showQ(); break; }
+          if (q.i >= q.ids.length) { setQ({ ...q, running: false }); log(`${q.label} 完成：成功 ${q.ok}，失败 ${q.ng}`);
+            const sk = q.skips || [], A = sk.filter(x => x.kind === 'check'), B = sk.filter(x => x.kind !== 'check');
+            if (A.length) log(`【需核对 ${A.length} 件】新的可能已出品，请逐个看一下：\n` + A.map(x => `  https://paypayfleamarket.yahoo.co.jp/item/${x.id}  ${x.msg}`).join('\n'));
+            if (B.length) log(`【安全跳过 ${B.length} 件】可以以后重新跑：\n` + B.map(x => `  ${x.id}  ${x.msg}`).join('\n'));
+            showQ(); break; }
           const id = q.ids[q.i];
           let res;
           if (q.op === 'relist') {
@@ -2984,7 +3012,14 @@
               const st = await editJob(id, 'stop');
               if (st?.phase !== 'done') res = { phase: 'fail', msg: '新的已出品，但旧的没停掉：' + (st?.msg || '超时') + '，请手动停止旧的' };
             }
-          } else res = await editJob(id, q.op, q.prices?.[id]);
+          } else {
+            // 停止 / 删除 / 改价：重复做也不会乱，出错最多再试 2 次
+            for (let att = 0; att < 3; att++) {
+              if (att) { log(`${id}：第 ${att + 1} 次尝试…`); await sleep(15000); if (!getQ()?.running) break; }
+              res = await editJob(id, q.op, q.prices?.[id]);
+              if (res?.phase === 'done') break;
+            }
+          }
           const ok = res?.phase === 'done';
           log(`${id}：${ok ? '成功' : res ? '失败：' + res.msg : '超时，跳过'}`);
           if (ok) {   // 面板数据跟着更新
@@ -2994,7 +3029,12 @@
             GM_setValue(FDB, { ...d, items }); selected.delete(id); render();
           }
           const q2 = getQ(); if (!q2) break;
-          setQ({ ...q2, i: q2.i + 1, ok: q2.ok + (ok ? 1 : 0), ng: q2.ng + (ok ? 0 : 1) });
+          // 再出品失败：新的可能已经出了，算「需核对」；其它算「安全跳过」
+          const kind = ok ? '' : (q.op === 'relist' && !/读不到旧商品|多平台出品正在运行/.test(res?.msg || '') ? 'check' : 'skip');
+          const skips = (q2.skips || []).concat(ok ? [] : [{ id, kind, msg: res ? res.msg : '超时' }]);
+          const cf = ok ? 0 : (q2.cf || 0) + 1;
+          setQ({ ...q2, i: q2.i + 1, ok: q2.ok + (ok ? 1 : 0), ng: q2.ng + (ok ? 0 : 1), skips, cf });
+          if (cf >= 3) { setQ({ ...getQ(), running: false }); log('⚠ 连续 3 件失败，队列已暂停（可能断网、登录掉了或网站改版）。检查一下后点「继续队列」。'); break; }
           if (q2.i + 1 < q2.ids.length) await sleep((q.op === 'relist' ? rand(BATCH_GAP_MIN, BATCH_GAP_MAX) : rand(GAP_MIN, GAP_MAX)) * 1000);
         }
       } finally { busy = false; showQ(); }
