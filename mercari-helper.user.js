@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.65
+// @version      5.66
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -120,6 +120,36 @@
       const gone = await waitFor(() => !/\/sell\/edit\//.test(path()) || !document.querySelector('[data-testid="delete-button"]'), 15000);
       finishJob(!!gone, gone ? '已删除' : '点了删除但页面没变化，请检查');
       if (gone) closeSoon();
+      return;
+    }
+
+    // ---- 批量操作页派来的：下架 / 改价 ----
+    if (j.op === 'b-stop' && j.phase === 'run') {
+      toast('下架中…');
+      await waitFor(() => btnByText(/出品を再開|一時停止|出品を停止/), 25000);
+      if (btnByText(/出品を再開/)) { finishJob(true, '本来就是停止状态'); return closeSoon(); }
+      const stopBtn = btnByText(/一時停止|出品を停止/);
+      if (!stopBtn) { finishJob(false, '找不到停止按钮'); return; }
+      await clickWithConfirm(stopBtn, /^(一時停止する|停止する|出品を一時停止する)$/);
+      const ok = await waitFor(() => btnByText(/出品を再開/) || !/\/sell\/edit\//.test(path()), 15000);
+      finishJob(!!ok, ok ? '已下架' : '点了停止但没确认成功');
+      if (ok) closeSoon();
+      return;
+    }
+    if (j.op === 'b-price' && j.phase === 'run') {
+      toast(`改价 → ¥${j.price}…`);
+      const pe = await waitFor(() => document.querySelector('[data-testid="price-text-input"]'), 25000);
+      if (!pe) { finishJob(false, '找不到价格栏'); return; }
+      await sleep(rand(800, 1500));
+      await touchSet(pe, j.price);
+      await sleep(800);
+      if (String(pe.value).replace(/\D/g, '') !== String(j.price)) { finishJob(false, '价格没填进去'); return; }
+      const up = await waitFor(() => btnByText(/^変更する$/), 8000);
+      if (!up) { finishJob(false, '找不到「変更する」'); return; }
+      up.click();
+      const ok = await waitFor(() => !/\/sell\/edit\//.test(path()), 20000);
+      finishJob(!!ok, ok ? `已改成 ¥${j.price}` : '点了変更する但页面没跳转，请检查');
+      if (ok) closeSoon();
       return;
     }
 
@@ -1984,6 +2014,168 @@
         W.querySelector('#dc-prog').textContent = `已处理 ${[...W.querySelectorAll('.dc-done')].filter(x => x.checked).length} / ${bad.length}`;
       });
     }
+    // ============ 批量操作（单独一页，防误操作）：关键词找商品 → 下架 / 删除 / 改价 ============
+    function openBulk() {
+      const snap = data();
+      if (!snap.items.length) return alert('还没有抓取。请先「全量抓取」或「快速刷新」，再打开这里。');
+      if (getQ()?.running) return alert('面板里的队列还在跑，等它结束再用批量操作。');
+      const mins = Math.floor((Date.now() - snap.at) / 60e3);
+      const items = snap.items.filter(r => r.status === 'public' || r.status === 'stopped').map(r => ({ ...r }));   // 已售出不参与
+      const W = document.createElement('div');
+      W.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:#fff;display:flex;flex-direction:column;font-size:14px;color:#222';
+      const b = (bg = '#fff', c = '#222') => `padding:6px 14px;border:1px solid #aaa;border-radius:6px;background:${bg};color:${c};cursor:pointer;font-size:14px`;
+      W.innerHTML = `
+        <div style="display:flex;gap:10px;align-items:center;padding:10px 14px;background:#fff4e0;border-bottom:2px solid #f60;flex-wrap:wrap">
+          <b style="font-size:17px;color:#c50">批量操作（下架 / 删除 / 改价）</b>
+          <span style="color:#666">用的是 ${new Date(snap.at).toLocaleString()} 抓取的数据（${items.length} 件，已售出不参与）</span>
+          ${mins >= 10 ? `<span style="background:#e00;color:#fff;padding:2px 8px;border-radius:4px">⚠ 数据是 ${mins} 分钟前的，建议先回去重新抓取</span>` : ''}
+          <span style="flex:1"></span><button id="bk-x" style="${b()}">关闭</button>
+        </div>
+        <div style="padding:8px 14px;border-bottom:1px solid #eee;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <input id="bk-kw" placeholder="关键词" style="padding:6px 8px;border:1px solid #aaa;border-radius:6px;width:260px;font-size:14px">
+          <label><input type="checkbox" class="bk-st" value="public" checked> 出品中</label>
+          <label><input type="checkbox" class="bk-st" value="stopped" checked> 停止中</label>
+          <span id="bk-n" style="color:#06c"></span>
+          <button id="bk-all" style="${b()}">全选（当前搜索结果）</button><button id="bk-none" style="${b()}">全不选</button>
+          <b id="bk-sel" style="color:#c00"></b>
+        </div>
+        <div style="padding:6px 14px;background:#f6f6f6;color:#444;line-height:1.7;border-bottom:1px solid #eee">
+          <b>搜索规则：</b>只搜标题，不分大小写、全角半角。
+          ① 空格隔开 = 同时包含：<code>ラバー 黒</code> → 标题里既有ラバー又有黒。
+          ② 前面加减号 = 排除：<code>ラバー -中古</code> → 有ラバー、没有中古。
+          ③ 竖线 = 任意一个：<code>黒|赤</code> → 有黒或有赤。
+        </div>
+        <div style="padding:8px 14px;border-bottom:1px solid #eee;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button id="bk-stop" style="${b('#c60', '#fff')}">下架已勾选的</button>
+          <button id="bk-del" style="${b('#c00', '#fff')}">删除已勾选的</button>
+          <span style="border-left:1px solid #ccc;height:24px"></span>
+          改价：<select id="bk-pm" style="padding:5px"><option value="set">统一改成</option><option value="add">加减金额</option><option value="pct">按百分比</option></select>
+          <input id="bk-pv" type="number" placeholder="如 1799 / -100 / -10" style="padding:5px;width:150px;border:1px solid #aaa;border-radius:6px">
+          <button id="bk-price" style="${b('#06c', '#fff')}">预览改价</button>
+          <span style="flex:1"></span><span id="bk-prog" style="font-weight:bold"></span>
+          <button id="bk-halt" style="${b()};display:none">暂停</button>
+        </div>
+        <div style="flex:1;display:flex;min-height:0">
+          <div id="bk-list" style="flex:1;overflow:auto"></div>
+          <pre id="bk-log" style="width:420px;margin:0;padding:8px;overflow:auto;background:#fafafa;border-left:1px solid #ddd;font-size:12px;white-space:pre-wrap"></pre>
+        </div>`;
+      document.body.appendChild(W);
+      const q = id => W.querySelector('#' + id);
+      const blog = t => { const L = q('bk-log'); L.textContent = `${new Date().toLocaleTimeString()} ${t}\n` + L.textContent; };
+      const sel = new Set(); let view = [], running = false, halt = false;
+      const match = (title) => {
+        const t = norm(title).toLowerCase();
+        return norm(q('bk-kw').value).toLowerCase().split(' ').filter(Boolean).every(w => {
+          if (w.startsWith('-') && w.length > 1) return !t.includes(w.slice(1));
+          return w.split('|').filter(Boolean).some(x => t.includes(x));
+        });
+      };
+      const stl = { public: '<span style="color:#090">出品中</span>', stopped: '<span style="color:#c60">停止中</span>', done: '<span style="color:#888">已删除</span>' };
+      function draw() {
+        const sts = [...W.querySelectorAll('.bk-st:checked')].map(c => c.value);
+        view = items.filter(r => !r.gone && sts.includes(r.status) && match(r.title));
+        q('bk-n').textContent = `找到 ${view.length} 件`;
+        q('bk-sel').textContent = `已选 ${sel.size} 件`;
+        q('bk-list').innerHTML = `<table style="width:100%;border-collapse:collapse">${view.slice(0, 3000).map(r => `
+          <tr style="border-bottom:1px solid #eee;${sel.has(r.id) ? 'background:#fff8e0' : ''}">
+            <td style="padding:6px 8px;width:30px"><input type="checkbox" data-id="${r.id}" ${sel.has(r.id) ? 'checked' : ''} ${running ? 'disabled' : ''}></td>
+            <td style="padding:6px 8px"><a href="/item/${r.id}" target="_blank" style="color:#222">${esc0(r.title)}</a></td>
+            <td style="padding:6px 8px;width:70px">${stl[r.status] || r.status}</td>
+            <td style="padding:6px 8px;width:90px;text-align:right">¥${(r.price || 0).toLocaleString()}</td></tr>`).join('')}</table>`;
+        q('bk-list').querySelectorAll('[data-id]').forEach(c => c.onchange = () => { c.checked ? sel.add(c.dataset.id) : sel.delete(c.dataset.id); q('bk-sel').textContent = `已选 ${sel.size} 件`; c.closest('tr').style.background = c.checked ? '#fff8e0' : ''; });
+      }
+      q('bk-kw').oninput = () => draw();
+      W.querySelectorAll('.bk-st').forEach(c => c.onchange = () => draw());
+      q('bk-all').onclick = () => { if (!running) { view.forEach(r => sel.add(r.id)); draw(); } };
+      q('bk-none').onclick = () => { if (!running) { sel.clear(); draw(); } };
+      q('bk-x').onclick = () => { if (running && !confirm('还在执行，关闭会停止。确定关闭？')) return; halt = true; W.remove(); };
+      q('bk-halt').onclick = () => { halt = true; blog('已请求暂停，做完当前这件就停'); };
+      const chosen = () => items.filter(r => sel.has(r.id) && !r.gone);
+      const sample = list => list.slice(0, 8).map(r => '・' + r.title.slice(0, 40)).join('\n') + (list.length > 8 ? `\n…等共 ${list.length} 件` : '');
+
+      async function runBulk(label, list, op, priceOf) {
+        if (getQ()?.running) return alert('面板里的队列在跑，等它结束再执行。');
+        running = true; halt = false; q('bk-halt').style.display = ''; draw();
+        let ok = 0, cf = 0; const skips = [];
+        for (let i = 0; i < list.length; i++) {
+          if (halt) { blog(`已暂停：做到 ${i}/${list.length}`); break; }
+          const r = list[i];
+          q('bk-prog').textContent = `${label}：${i + 1}/${list.length}`;
+          let res = null;
+          for (let att = 0; att < 3 && !halt; att++) {   // 下架/删除/改价重复做也不会乱，出错最多再试 2 次
+            if (att) { blog(`${r.id}：第 ${att + 1} 次尝试…`); await sleep(15000); }
+            const token = Math.random().toString(36).slice(2);
+            setJob({ op, id: r.id, phase: 'run', token, price: priceOf ? priceOf(r) : undefined });
+            const tab = GM_openInTab(location.origin + '/sell/edit/' + r.id, { active: false, insert: true });
+            res = null;
+            for (let t = 0; t < 90; t++) {
+              await sleep(1000);
+              const jj = getJob();
+              if (jj && jj.token === token && (jj.phase === 'done' || jj.phase === 'error')) { res = jj; break; }
+            }
+            if (res?.phase !== 'done') { try { tab.close(); } catch (e) {} }
+            if (res?.phase === 'done') break;
+          }
+          const good = res?.phase === 'done';
+          blog(`${r.id} ${r.title.slice(0, 24)}：${res ? res.msg : '超时'}${good ? '' : '，跳过'}`);
+          if (good) {
+            ok++; cf = 0;
+            const d = data();
+            if (op === 'stop-del') { r.gone = true; d.items = d.items.filter(x => x.id !== r.id); }
+            else if (op === 'b-stop') { r.status = 'stopped'; d.items = d.items.map(x => x.id === r.id ? { ...x, status: 'stopped' } : x); }
+            else { r.price = priceOf(r); d.items = d.items.map(x => x.id === r.id ? { ...x, price: r.price } : x); }
+            GM_setValue(DB, d); sel.delete(r.id);
+          } else {
+            skips.push(r); cf++;
+            if (cf >= 3) { blog('⚠ 连续 3 件失败，已暂停（可能断网、登录掉了或网站改版）。检查后重新勾选再执行。'); break; }
+          }
+          draw();
+          if (i + 1 < list.length && !halt) await sleep(rand(GAP_MIN, GAP_MAX) * 1000);
+        }
+        blog(`${label} 结束：成功 ${ok}，跳过 ${skips.length}` + (skips.length ? '\n【跳过的（什么都没改，可以再跑一次）】\n' + skips.map(r => `  ${r.id} ${r.title.slice(0, 30)}`).join('\n') : ''));
+        running = false; q('bk-halt').style.display = 'none'; q('bk-prog').textContent = ''; draw(); render();
+      }
+
+      q('bk-stop').onclick = () => {
+        if (running) return;
+        const list = chosen().filter(r => r.status === 'public');
+        if (!list.length) return alert('勾选的里面没有「出品中」的商品。');
+        if (!confirm(`下架（出品中 → 停止中）共 ${list.length} 件：\n\n${sample(list)}\n\n确定？`)) return;
+        runBulk('下架', list, 'b-stop');
+      };
+      q('bk-del').onclick = () => {
+        if (running) return;
+        const list = chosen();
+        if (!list.length) return alert('还没有勾选。');
+        if (!confirm(`删除共 ${list.length} 件（出品中 ${list.filter(r => r.status === 'public').length}、停止中 ${list.filter(r => r.status === 'stopped').length}）：\n\n${sample(list)}\n\n删除后无法恢复。确定？`)) return;
+        if (prompt(`再确认一次：请输入要删除的件数「${list.length}」`) !== String(list.length)) return alert('件数不对，已取消。');
+        runBulk('删除', list, 'stop-del');
+      };
+      q('bk-price').onclick = () => {
+        if (running) return;
+        const list = chosen();
+        if (!list.length) return alert('还没有勾选。');
+        const m = q('bk-pm').value, v = parseFloat(q('bk-pv').value);
+        if (isNaN(v)) return alert('请先填改价的数字。');
+        const calc = r => m === 'set' ? Math.round(v) : m === 'add' ? Math.round(r.price + v) : Math.round(r.price * (1 + v / 100));
+        const rows = list.map(r => ({ r, np: calc(r) }));
+        const okRows = rows.filter(x => x.np >= 300 && x.np <= 9999999 && x.np !== x.r.price);
+        const bad = rows.filter(x => x.np < 300 || x.np > 9999999), same = rows.filter(x => x.np === x.r.price);
+        const P = document.createElement('div');
+        P.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center';
+        P.innerHTML = `<div style="background:#fff;border-radius:10px;padding:16px;width:min(760px,94vw);max-height:88vh;display:flex;flex-direction:column">
+          <b style="font-size:16px">改价预览：要改 ${okRows.length} 件</b>
+          <div style="color:#c00;margin:4px 0">${bad.length ? `低于 ¥300 或超出上限，跳过 ${bad.length} 件。` : ''}${same.length ? `价格没变，跳过 ${same.length} 件。` : ''}</div>
+          <div style="overflow:auto;flex:1;border:1px solid #eee"><table style="width:100%;border-collapse:collapse">${rows.map(x => `<tr style="border-bottom:1px solid #eee;${okRows.includes(x) ? '' : 'color:#aaa;text-decoration:line-through'}">
+            <td style="padding:5px 8px">${esc0(x.r.title)}</td><td style="padding:5px 8px;text-align:right;white-space:nowrap">¥${x.r.price.toLocaleString()} → <b>¥${x.np.toLocaleString()}</b></td></tr>`).join('')}</table></div>
+          <div style="margin-top:10px;text-align:right"><button id="pv-no" style="${b()}">取消</button> <button id="pv-go" style="${b('#06c', '#fff')}" ${okRows.length ? '' : 'disabled'}>确定改价 ${okRows.length} 件</button></div></div>`;
+        W.appendChild(P);
+        P.querySelector('#pv-no').onclick = () => P.remove();
+        P.querySelector('#pv-go').onclick = () => { P.remove(); const map = new Map(okRows.map(x => [x.r.id, x.np])); runBulk('改价', okRows.map(x => x.r), 'b-price', r => map.get(r.id)); };
+      };
+      draw();
+    }
+
     function openFixHistory() {
       const W = document.createElement('div');
       W.style.cssText = 'position:fixed;inset:24px;z-index:2147483647;background:#fff;border-radius:10px;box-shadow:0 4px 30px rgba(0,0,0,.45);display:flex;flex-direction:column;font-size:14px;color:#222;padding:12px';
@@ -2425,6 +2617,8 @@
     $('mp-special').onclick = () => specialMenu([
       ['销售分析', '#7a3', () => $('mp-ana').click(),
         '用途：看哪些商品卖得好、断货了、滞销、有人点赞没人买。<br>用法：先点「全量抓取」（要包含已售出），再点这里。第一次要识别主图，会等几分钟，之后很快。<br>4 个标签：畅销榜｜断货提醒（N 个月内卖过、现在没在卖）｜滞销｜有人看没人买。每个都能导出 CSV。点一行展开看每一件。'],
+      ['批量操作（下架 / 删除 / 改价）', '#c50', () => openBulk(),
+        '用途：用关键词一口气找出商品，一口气勾选，然后批量下架、删除或改价。<br>用法：先「全量抓取」（或「快速刷新」），再点这里。会打开单独的一页，直接用刚抓好的数据，已售出的不参与。<br>防误操作：执行前列出件数和标题让你确认；删除要再输入件数确认；改价先显示「原价 → 新价」预览，低于 ¥300 的自动跳过。出错重试 2 次，还不行就跳过；连续 3 件失败自动暂停。'],
       ['导出全部商品（CSV）', '#555', () => $('mp-csv').click(),
         '用途：把抓到的全部商品（标题、状态、价格、浏览、赞、最后更新、ID）下载成 Excel 能打开的 CSV，可以发给别的 AI 分析。<br>用法：先「全量抓取」，再点这里。'],
       ['找出只有 1 张图的商品', '#c33', () => openSingleDialog(),
