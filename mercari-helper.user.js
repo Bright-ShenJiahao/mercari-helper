@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.66
+// @version      5.67
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -2864,6 +2864,7 @@
   const FDB = 'mbr_fitems';     // { items:[{id,title,price,status:'OPEN'|'CLOSE',views,likes,age,thumb}], at }
   const FQ = 'mbr_fqueue';      // { op:'price'|'stop'|'del', label, ids, prices:{id:新价}, i, running, ok, ng }
   const FJOB = 'mbr_fjob';      // 编辑页任务 { id, op, price, token, ts, phase:'run'|'done'|'fail', msg }
+  const FSEEN = 'mbr_fseen';   // フリマ 商品存档 { id: 商品 }，删了也保留
   const FOP = { price: '批量改价', stop: '批量停止', del: '批量删除', relist: '批量再出品' };
 
   // ---- 编辑页：执行一件 ----
@@ -2931,6 +2932,105 @@
     b.onclick = () => { if (/^\/my\/item\/selling/.test(location.pathname)) openFleaPanel(); else { sessionStorage.mbrOpenFPanel = '1'; location.href = '/my/item/selling'; } };
     if (sessionStorage.mbrOpenFPanel && /^\/my\/item\/selling/.test(location.pathname)) { delete sessionStorage.mbrOpenFPanel; setTimeout(openFleaPanel, 1500); }
     document.body.appendChild(b);
+  }
+
+  // ============ 腾位置：找出 フリマ 卖不动的商品（按同款看） ============
+  async function openRoom(onPick) {
+    if (document.getElementById('mbr-room')) return;
+    const cur = GM_getValue(FDB, { items: [] }).items;
+    if (!cur.length) return alert('先点「抓取」');
+    if (!cur.some(r => r.status === 'SOLD')) alert('数据里没有已售出，结果不准。请重新「抓取」一次。');
+    const W = document.createElement('div');
+    W.id = 'mbr-room';
+    W.style.cssText = 'position:fixed;inset:24px;z-index:2147483647;background:#fff;border-radius:10px;box-shadow:0 4px 30px rgba(0,0,0,.45);display:flex;flex-direction:column;font-size:14px;color:#222';
+    const bt = (bg = '#fff', c = '#222') => `padding:6px 14px;border:1px solid #aaa;border-radius:6px;background:${bg};color:${c};cursor:pointer`;
+    const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    W.innerHTML = `<div style="display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid #ddd;flex-wrap:wrap">
+        <b style="font-size:17px">腾位置（フリマ 卖不动的）</b><span id="rm-tabs" style="display:flex;gap:6px"></span><span style="flex:1"></span>
+        <button id="rm-pick" style="${bt('#c00', '#fff')}">加入勾选（回面板执行）</button><button id="rm-x" style="${bt()}">关闭</button></div>
+      <div id="rm-opt" style="padding:6px 12px;border-bottom:1px solid #eee;color:#444"></div>
+      <div id="rm-body" style="flex:1;overflow:auto;padding:6px 12px">准备中…</div>`;
+    document.body.appendChild(W);
+    const $ = id => W.querySelector('#' + id);
+    $('rm-x').onclick = () => W.remove();
+    const now = Date.now(), dd = t => t ? Math.floor((now - Date.parse(t)) / 864e5) : null;
+    // フリマ：当前数据 + 存档里已经消失的旧件（删掉的）
+    const seen = GM_getValue(FSEEN, {});
+    const curIds = new Set(cur.map(r => r.id));
+    const fl = cur.concat(Object.values(seen).filter(r => !curIds.has(r.id)).map(r => ({ ...r, status: r.status === 'SOLD' ? 'SOLD' : 'GONE' })))
+      .map(r => ({ id: r.id, title: r.title, thumb: r.thumb, price: r.price, views: r.views || 0, likes: r.likes || 0, raw: r.status,
+        open: dd(r.open), soldDays: r.status === 'SOLD' ? dd(r.upd) : null,
+        status: { OPEN: 'public', CLOSE: 'stopped', SOLD: 'sold' }[r.status] || 'stopped' }));
+    // 煤炉已售出（煤炉面板抓过才有）
+    const mSold = (GM_getValue('mbr_items', { items: [] }).items || []).filter(r => r.status === 'sold');
+    const hashes = GM_getValue(HKEY, {});
+    const need = fl.concat(mSold).filter(r => thumbOf(r) && !hashes[r.id]);
+    for (let i = 0; i < need.length; i += 8) {
+      if (!document.getElementById('mbr-room')) return;
+      $('rm-body').textContent = `识别商品主图：${i}/${need.length}（算过的会记住，下次很快）…`;
+      const part = need.slice(i, i + 8);
+      const hs = await Promise.all(part.map(r => imgHash(thumbOf(r))));
+      part.forEach((r, k) => { if (hs[k]) hashes[r.id] = hs[k]; });
+      if (i % 200 === 0) GM_setValue(HKEY, hashes);
+    }
+    GM_setValue(HKEY, hashes);
+    $('rm-body').textContent = '分组中…'; await sleep(50);
+    const groups = groupItems(fl, hashes);
+    const hv = id => hashes[id] ? [parseInt(hashes[id].slice(0, 8), 16), parseInt(hashes[id].slice(8), 16)] : null;
+    const mInfo = mSold.map(r => ({ r, h: hv(r.id), bg: bigrams(sigOf(r.title)) }));
+    const rows = [];
+    groups.forEach(g => {
+      const L = g.list, open = L.filter(r => r.raw === 'OPEN');
+      if (!open.length) return;
+      const sold = L.filter(r => r.raw === 'SOLD');
+      const earliest = Math.max(...L.map(r => r.open ?? 0));
+      const copies = L.filter(r => r.raw !== 'SOLD').length;
+      const lastSold = sold.length ? Math.min(...sold.map(r => r.soldDays ?? 99999)) : null;
+      const views = L.filter(r => r.raw !== 'SOLD').reduce((a, r) => a + r.views, 0), likes = L.filter(r => r.raw !== 'SOLD').reduce((a, r) => a + r.likes, 0);
+      // 煤炉同款卖出几件：主图几乎一样，或者主图比较像 + 标题大部分一样
+      const gh = L.map(r => ({ h: hv(r.id), bg: bigrams(sigOf(r.title)) }));
+      const mCnt = mInfo.filter(m => gh.some(x => { const d = x.h && m.h ? hamming(x.h, m.h) : 99; return d <= 6 || (d <= 14 && jacc(x.bg, m.bg) >= 0.5); })).length;
+      const keepId = [...open].sort((a, b) => b.likes - a.likes || b.views - a.views)[0].id;
+      open.forEach(r => rows.push({ r, g, earliest, copies, relists: copies - 1, fSold: sold.length, lastSold, mCnt, views, likes, dup: open.length >= 2 && r.id !== keepId }));
+    });
+    const opt = { days: 60, relists: 2, likes: 2, months: 5 };
+    const cat = x => {
+      if (x.lastSold != null && x.lastSold <= opt.months * 30) return 'keep';
+      if (x.dup) return 'dup';
+      const old = x.earliest >= opt.days || x.relists >= opt.relists;
+      if (!x.fSold && !x.mCnt && old && x.likes <= opt.likes) return 'red';
+      if (!x.fSold && x.mCnt && old) return 'orange';
+      return 'other';
+    };
+    const TABS = { red: '🔴 建议下架', orange: '🟠 フリマ 卖不动・煤炉卖得动', dup: '🟡 重复出品', keep: '🟢 保留', other: '⚪ 其他（观察）' };
+    let tab = 'red'; const pick = new Set();
+    function draw() {
+      rows.forEach(x => x.c = cat(x));
+      $('rm-tabs').innerHTML = Object.entries(TABS).map(([k, n]) => `<button data-t="${k}" style="${bt(tab === k ? '#06c' : '#fff', tab === k ? '#fff' : '#222')}">${n} ${rows.filter(x => x.c === k).length}</button>`).join('');
+      $('rm-tabs').querySelectorAll('[data-t]').forEach(b => b.onclick = () => { tab = b.dataset.t; draw(); });
+      $('rm-opt').innerHTML = `标准：同款最早上架 ≥ <input id="o-d" type="number" value="${opt.days}" style="width:55px"> 天，或重挂 ≥ <input id="o-r" type="number" value="${opt.relists}" style="width:45px"> 次；
+        合计赞 ≤ <input id="o-l" type="number" value="${opt.likes}" style="width:45px">；<input id="o-m" type="number" value="${opt.months}" style="width:45px"> 个月内 フリマ 卖出过 = 保留。
+        <span style="color:#888">（煤炉已售出 ${mSold.length} 件参与对比${mSold.length ? '' : '：没有数据，请在煤炉面板「全量抓取」'}）</span>
+        <button id="rm-all" style="${bt()}">全选本页</button> <button id="rm-none" style="${bt()}">全不选</button> <b id="rm-n" style="color:#c00">已选 ${pick.size}</b>`;
+      [['o-d', 'days'], ['o-r', 'relists'], ['o-l', 'likes'], ['o-m', 'months']].forEach(([i, k]) => $(i).onchange = e => { opt[k] = +e.target.value || 0; draw(); });
+      const list = rows.filter(x => x.c === tab).sort((a, b) => b.earliest - a.earliest);
+      $('rm-all').onclick = () => { list.forEach(x => pick.add(x.r.id)); draw(); };
+      $('rm-none').onclick = () => { pick.clear(); draw(); };
+      $('rm-body').innerHTML = `<table style="width:100%;border-collapse:collapse"><thead style="position:sticky;top:0;background:#f0f0f0"><tr>
+        <th></th><th></th><th style="text-align:left">标题</th><th>价格</th><th title="同款里最早那一件到今天">同款最早上架</th><th>重挂</th><th>同款合计 浏览/赞</th><th>フリマ 卖出</th><th>煤炉卖出</th></tr></thead><tbody>${list.map(x => `
+        <tr style="border-bottom:1px solid #eee">
+          <td><input type="checkbox" data-id="${x.r.id}" ${pick.has(x.r.id) ? 'checked' : ''}></td>
+          <td>${x.r.thumb ? `<img src="${x.r.thumb}" style="width:44px;height:44px;object-fit:cover">` : ''}</td>
+          <td><a href="/item/${x.r.id}" target="_blank" style="color:#222">${esc(x.r.title)}</a>${x.dup ? ' <span style="color:#c90">（同款还有在卖的）</span>' : ''}</td>
+          <td style="text-align:right">¥${(x.r.price || 0).toLocaleString()}</td>
+          <td style="text-align:center">${x.earliest} 天</td><td style="text-align:center">${x.relists}</td>
+          <td style="text-align:center">${x.views} / ${x.likes}</td>
+          <td style="text-align:center">${x.fSold ? `${x.fSold}（最近 ${x.lastSold} 天前）` : '0'}</td>
+          <td style="text-align:center">${x.mCnt}</td></tr>`).join('')}</tbody></table>${list.length ? '' : '<div style="padding:20px;color:#888">这一类没有商品</div>'}`;
+      $('rm-body').querySelectorAll('[data-id]').forEach(c => c.onchange = () => { c.checked ? pick.add(c.dataset.id) : pick.delete(c.dataset.id); $('rm-n').textContent = `已选 ${pick.size}`; });
+    }
+    $('rm-pick').onclick = () => { if (!pick.size) return alert('还没有勾选'); onPick([...pick]); W.remove(); };
+    draw();
   }
 
   function openFleaPanel() {
@@ -3055,6 +3155,8 @@
     });
     $('fp-ana').onclick = () => { const it = toAna(); if (!it.length) return alert('先抓取一次'); if (!it.some(r => r.status === 'sold')) alert('数据里没有已售出，先重新「抓取」一次（新版会连已售出一起抓）'); openAnalysis(it); };
     $('fp-special').onclick = () => specialMenu([
+      ['腾位置（找出卖不动的）', '#c00', () => openRoom(ids => { ids.forEach(id => selected.add(id)); render(); log(`已从「腾位置」勾选 ${ids.length} 件，可以点「批量停止」或「批量删除」`); }),
+        '用途：フリマ 最多 500 件，找出该让位置的商品。<br>用法：先点「抓取」（会连已售出一起抓）；最好也在煤炉面板「全量抓取」过，这样能参考煤炉的销量。<br>按「同款」看：上架天数取同款最早那一件（重挂过的不会被当成新的），浏览、赞是同款合计，还会数重挂了几次。<br>4 类：🔴 建议下架｜🟠 フリマ 卖不动但煤炉卖得动｜🟡 重复出品｜🟢 保留。勾选后点「加入勾选」，回到面板用「批量停止 / 批量删除」。<br>从这一版起每次抓取都会存档，删掉的旧件也记得，越用越准。'],
       ['销售分析', '#7a3', () => $('fp-ana').click(),
         '用途：看哪些商品卖得好、断货了（N 个月内卖过、现在没在卖）、滞销、有人点赞没人买。<br>用法：先点「抓取」（会连已售出一起抓），再点这里。第一次要识别主图，フリマ 的图比较大，可能等几分钟。'],
       ['导出全部商品（CSV）', '#555', () => $('fp-csv').click(),
@@ -3101,6 +3203,8 @@
           await sleep(rand(600, 1200));
         }
         GM_setValue(FDB, { items, at: Date.now() });
+        // 存档：每件见过的商品都记下来（删掉后也不丢），「腾位置」用它算同款最早上架时间、重挂次数
+        { const seen = GM_getValue(FSEEN, {}); items.forEach(r => { seen[r.id] = { ...(seen[r.id] || {}), ...r }; }); GM_setValue(FSEEN, seen); }
         log(`抓取完成：出品中 ${items.filter(r => r.status === 'OPEN').length}，停止中 ${items.filter(r => r.status === 'CLOSE').length}，已售出 ${items.filter(r => r.status === 'SOLD').length}`);
         selected.clear(); render();
       } catch (e) { log('抓取出错：' + e.message); }
