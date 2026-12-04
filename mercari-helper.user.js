@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.67
+// @version      5.68
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -2991,12 +2991,13 @@
       const gh = L.map(r => ({ h: hv(r.id), bg: bigrams(sigOf(r.title)) }));
       const mCnt = mInfo.filter(m => gh.some(x => { const d = x.h && m.h ? hamming(x.h, m.h) : 99; return d <= 6 || (d <= 14 && jacc(x.bg, m.bg) >= 0.5); })).length;
       const keepId = [...open].sort((a, b) => b.likes - a.likes || b.views - a.views)[0].id;
-      open.forEach(r => rows.push({ r, g, earliest, copies, relists: copies - 1, fSold: sold.length, lastSold, mCnt, views, likes, dup: open.length >= 2 && r.id !== keepId }));
+      const gid = rows.length;
+      open.forEach(r => rows.push({ r, g, gid, earliest, copies, relists: copies - 1, fSold: sold.length, lastSold, mCnt, views, likes, multi: open.length >= 2, keepMe: r.id === keepId }));
     });
     const opt = { days: 60, relists: 2, likes: 2, months: 5 };
     const cat = x => {
       if (x.lastSold != null && x.lastSold <= opt.months * 30) return 'keep';
-      if (x.dup) return 'dup';
+      if (x.multi) return 'dup';
       const old = x.earliest >= opt.days || x.relists >= opt.relists;
       if (!x.fSold && !x.mCnt && old && x.likes <= opt.likes) return 'red';
       if (!x.fSold && x.mCnt && old) return 'orange';
@@ -3011,17 +3012,18 @@
       $('rm-opt').innerHTML = `标准：同款最早上架 ≥ <input id="o-d" type="number" value="${opt.days}" style="width:55px"> 天，或重挂 ≥ <input id="o-r" type="number" value="${opt.relists}" style="width:45px"> 次；
         合计赞 ≤ <input id="o-l" type="number" value="${opt.likes}" style="width:45px">；<input id="o-m" type="number" value="${opt.months}" style="width:45px"> 个月内 フリマ 卖出过 = 保留。
         <span style="color:#888">（煤炉已售出 ${mSold.length} 件参与对比${mSold.length ? '' : '：没有数据，请在煤炉面板「全量抓取」'}）</span>
+        ${tab === 'dup' ? '<br><b style="color:#c60">重复出品：每组同款全部列出，绿底【建议留下】是赞/浏览最多的那件，下面【多出来的】是其余的。「全选本页」不会勾【建议留下】。分组可能有错（厚度、OX 不同），请逐组看一下。</b><br>' : ''}
         <button id="rm-all" style="${bt()}">全选本页</button> <button id="rm-none" style="${bt()}">全不选</button> <b id="rm-n" style="color:#c00">已选 ${pick.size}</b>`;
       [['o-d', 'days'], ['o-r', 'relists'], ['o-l', 'likes'], ['o-m', 'months']].forEach(([i, k]) => $(i).onchange = e => { opt[k] = +e.target.value || 0; draw(); });
-      const list = rows.filter(x => x.c === tab).sort((a, b) => b.earliest - a.earliest);
-      $('rm-all').onclick = () => { list.forEach(x => pick.add(x.r.id)); draw(); };
+      const list = rows.filter(x => x.c === tab).sort((a, b) => tab === 'dup' ? (b.earliest - a.earliest || a.gid - b.gid || b.keepMe - a.keepMe) : b.earliest - a.earliest);
+      $('rm-all').onclick = () => { list.forEach(x => { if (!(tab === 'dup' && x.keepMe)) pick.add(x.r.id); }); draw(); };
       $('rm-none').onclick = () => { pick.clear(); draw(); };
       $('rm-body').innerHTML = `<table style="width:100%;border-collapse:collapse"><thead style="position:sticky;top:0;background:#f0f0f0"><tr>
         <th></th><th></th><th style="text-align:left">标题</th><th>价格</th><th title="同款里最早那一件到今天">同款最早上架</th><th>重挂</th><th>同款合计 浏览/赞</th><th>フリマ 卖出</th><th>煤炉卖出</th></tr></thead><tbody>${list.map(x => `
-        <tr style="border-bottom:1px solid #eee">
+        <tr style="border-bottom:1px solid #eee;${tab === 'dup' && x.keepMe ? 'border-top:3px solid #888;background:#eefbe9' : ''}">
           <td><input type="checkbox" data-id="${x.r.id}" ${pick.has(x.r.id) ? 'checked' : ''}></td>
           <td>${x.r.thumb ? `<img src="${x.r.thumb}" style="width:44px;height:44px;object-fit:cover">` : ''}</td>
-          <td><a href="/item/${x.r.id}" target="_blank" style="color:#222">${esc(x.r.title)}</a>${x.dup ? ' <span style="color:#c90">（同款还有在卖的）</span>' : ''}</td>
+          <td><a href="/item/${x.r.id}" target="_blank" style="color:#222">${esc(x.r.title)}</a>${tab === 'dup' ? (x.keepMe ? ' <b style="color:#090">【建议留下】</b>' : ' <span style="color:#c60">【多出来的】</span>') : x.multi ? ' <span style="color:#c90">（同款还有在卖的）</span>' : ''}</td>
           <td style="text-align:right">¥${(x.r.price || 0).toLocaleString()}</td>
           <td style="text-align:center">${x.earliest} 天</td><td style="text-align:center">${x.relists}</td>
           <td style="text-align:center">${x.views} / ${x.likes}</td>
