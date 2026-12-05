@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.68
+// @version      5.69
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -1616,6 +1616,7 @@
         <b style="font-size:15px">メルカリ助手<span style="color:#999;font-weight:normal;font-size:13px">${typeof GM_info !== 'undefined' ? ' v' + GM_info.script.version : ''}</span></b>
         <button id="mp-quick" style="${bt('#06c', '#fff')}">快速刷新（最近300条）</button>
         <button id="mp-scan" style="${bt()}">全量抓取（约15-20分钟）</button>
+        <button id="mp-watch" style="${bt('#c50', '#fff')}">找出卖断货的和卖不动的</button>
         <button id="mp-special" style="${bt('#7a3', '#fff')}">特殊功能 ▾</button>
         <span style="display:none"><button id="mp-ana"></button><button id="mp-csv"></button><button id="mp-fix"></button></span>
         <span id="mp-at" style="color:#666"></span>
@@ -2015,7 +2016,7 @@
       });
     }
     // ============ 批量操作（单独一页，防误操作）：关键词找商品 → 下架 / 删除 / 改价 ============
-    function openBulk() {
+    function openBulk(pre) {
       const snap = data();
       if (!snap.items.length) return alert('还没有抓取。请先「全量抓取」或「快速刷新」，再打开这里。');
       if (getQ()?.running) return alert('面板里的队列还在跑，等它结束再用批量操作。');
@@ -2038,6 +2039,7 @@
           <span id="bk-n" style="color:#06c"></span>
           <button id="bk-all" style="${b()}">全选（当前搜索结果）</button><button id="bk-none" style="${b()}">全不选</button>
           <b id="bk-sel" style="color:#c00"></b>
+          <label><input type="checkbox" id="bk-only" ${pre ? 'checked' : ''}> 只看已勾选的</label>
         </div>
         <div style="padding:6px 14px;background:#f6f6f6;color:#444;line-height:1.7;border-bottom:1px solid #eee">
           <b>搜索规则：</b>只搜标题，不分大小写、全角半角。
@@ -2062,7 +2064,7 @@
       document.body.appendChild(W);
       const q = id => W.querySelector('#' + id);
       const blog = t => { const L = q('bk-log'); L.textContent = `${new Date().toLocaleTimeString()} ${t}\n` + L.textContent; };
-      const sel = new Set(); let view = [], running = false, halt = false;
+      const sel = new Set(pre || []); let view = [], running = false, halt = false;
       const match = (title) => {
         const t = norm(title).toLowerCase();
         return norm(q('bk-kw').value).toLowerCase().split(' ').filter(Boolean).every(w => {
@@ -2073,7 +2075,7 @@
       const stl = { public: '<span style="color:#090">出品中</span>', stopped: '<span style="color:#c60">停止中</span>', done: '<span style="color:#888">已删除</span>' };
       function draw() {
         const sts = [...W.querySelectorAll('.bk-st:checked')].map(c => c.value);
-        view = items.filter(r => !r.gone && sts.includes(r.status) && match(r.title));
+        view = items.filter(r => !r.gone && sts.includes(r.status) && match(r.title) && (!q('bk-only').checked || sel.has(r.id)));
         q('bk-n').textContent = `找到 ${view.length} 件`;
         q('bk-sel').textContent = `已选 ${sel.size} 件`;
         q('bk-list').innerHTML = `<table style="width:100%;border-collapse:collapse">${view.slice(0, 3000).map(r => `
@@ -2085,6 +2087,7 @@
         q('bk-list').querySelectorAll('[data-id]').forEach(c => c.onchange = () => { c.checked ? sel.add(c.dataset.id) : sel.delete(c.dataset.id); q('bk-sel').textContent = `已选 ${sel.size} 件`; c.closest('tr').style.background = c.checked ? '#fff8e0' : ''; });
       }
       q('bk-kw').oninput = () => draw();
+      q('bk-only').onchange = () => draw();
       W.querySelectorAll('.bk-st').forEach(c => c.onchange = () => draw());
       q('bk-all').onclick = () => { if (!running) { view.forEach(r => sel.add(r.id)); draw(); } };
       q('bk-none').onclick = () => { if (!running) { sel.clear(); draw(); } };
@@ -2614,6 +2617,7 @@
       const save = () => { let a = Math.max(5, +$('mp-g1').value || 10), b = Math.max(a, +$('mp-g2').value || a); $('mp-g1').value = a; $('mp-g2').value = b; GM_setValue('mbr_qgap', { min: a, max: b }); };
       $('mp-g1').onchange = save; $('mp-g2').onchange = save; }
     const esc0 = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    $('mp-watch').onclick = () => openWatch(ids => openBulk(ids));
     $('mp-special').onclick = () => specialMenu([
       ['销售分析', '#7a3', () => $('mp-ana').click(),
         '用途：看哪些商品卖得好、断货了、滞销、有人点赞没人买。<br>用法：先点「全量抓取」（要包含已售出），再点这里。第一次要识别主图，会等几分钟，之后很快。<br>4 个标签：畅销榜｜断货提醒（N 个月内卖过、现在没在卖）｜滞销｜有人看没人买。每个都能导出 CSV。点一行展开看每一件。'],
@@ -2672,6 +2676,8 @@
     if (/スポンジ\s*(あり|有り|付き|付)/.test(s) || /(?<![\d.])(0\.[5-9]|1\.\d|2\.[0-5])\s*(mm|ミリ)?(?![\d.])|(?<![\d.])[12]\s*mm/i.test(s)) return 'sp';
     return '';
   };
+  const thickOf = t => [...new Set([...norm(t).matchAll(/(?<![\d.])([0-2]\.\d)\s*(?:mm)?(?![\d.])|(?<![\d.])([12])\s*mm/gi)].map(m => (m[1] || m[2] + '.0')))].sort().join(',');
+  const thickOk = (a, b) => { const x = thickOf(a), y = thickOf(b); return !x || !y || x === y; };
   const spongeOk = (a, b) => { const x = spongeOf(a), y = spongeOf(b); return !x || !y || x === y; };
   const thumbOf = r => (/^m\d+$/.test(r.id) ? `https://static.mercdn.net/thumb/item/webp/${r.id}_1.jpg` : '') || (r.thumb && /^https?:/.test(r.thumb) ? r.thumb : '');
   // 「特殊功能」菜单：每个功能带使用说明
@@ -2740,14 +2746,14 @@
         h: hashes[r.id] ? [parseInt(hashes[r.id].slice(0, 8), 16), parseInt(hashes[r.id].slice(8), 16)] : null }; });
     // 1. 标题指纹完全一样（议价单除外）
     const bySig = {};
-    info.forEach((x, i) => { if (x.deal || x.sig.length < 4) return; const k = x.sig + '|' + x.col; if (k in bySig) uni(bySig[k], i); else bySig[k] = i; });
+    info.forEach((x, i) => { if (x.deal || x.sig.length < 4) return; const k = x.sig + '|' + x.col + '|' + thickOf(items[i].title) + '|' + spongeOf(items[i].title); if (k in bySig) uni(bySig[k], i); else bySig[k] = i; });
     // 2. 主图几乎一样 → 同一种（议价单也靠这条找回原商品）
     // 3. 主图比较像 + 标题文字大部分相同 → 同一种
     for (let i = 0; i < n; i++) {
       const a = info[i];
       for (let j = i + 1; j < n; j++) {
         const b = info[j];
-        if (!colorOk(a.col, b.col) || find(i) === find(j)) continue;
+        if (!colorOk(a.col, b.col) || find(i) === find(j) || !thickOk(items[i].title, items[j].title) || !spongeOk(items[i].title, items[j].title)) continue;
         const d = a.h && b.h ? hamming(a.h, b.h) : 99;
         if (d <= 6) { uni(i, j); continue; }
         if (a.deal || b.deal) continue;
@@ -2932,6 +2938,115 @@
     b.onclick = () => { if (/^\/my\/item\/selling/.test(location.pathname)) openFleaPanel(); else { sessionStorage.mbrOpenFPanel = '1'; location.href = '/my/item/selling'; } };
     if (sessionStorage.mbrOpenFPanel && /^\/my\/item\/selling/.test(location.pathname)) { delete sessionStorage.mbrOpenFPanel; setTimeout(openFleaPanel, 1500); }
     document.body.appendChild(b);
+  }
+
+  // ============ 煤炉：找出卖断货的和卖不动的（只看，不改） ============
+  async function openWatch(onSend) {
+    if (document.getElementById('mbr-watch')) return;
+    const cur = GM_getValue('mbr_items', { items: [] }).items || [];
+    if (!cur.length) return alert('先「全量抓取」（要包含已售出）');
+    const now = Date.now();
+    // 存档：记下每件第一次见到的时间（按「最后更新」往回推，取最早），删掉的旧件也保留
+    const seen = GM_getValue('mbr_mseen', {});
+    cur.forEach(r => { const t = now - (r.days ?? 0) * 864e5; const o = seen[r.id]; seen[r.id] = { ...r, first: o?.first ? Math.min(o.first, t) : t }; });
+    GM_setValue('mbr_mseen', seen);
+    const curIds = new Set(cur.map(r => r.id));
+    const all = cur.map(r => ({ ...r, first: seen[r.id].first }))
+      .concat(Object.values(seen).filter(r => !curIds.has(r.id) && r.status !== 'sold').map(r => ({ ...r, status: 'gone' })));
+    const W = document.createElement('div');
+    W.id = 'mbr-watch';
+    W.style.cssText = 'position:fixed;inset:24px;z-index:2147483647;background:#fff;border-radius:10px;box-shadow:0 4px 30px rgba(0,0,0,.45);display:flex;flex-direction:column;font-size:14px;color:#222';
+    const bt = (bg = '#fff', c = '#222') => `padding:6px 14px;border:1px solid #aaa;border-radius:6px;background:${bg};color:${c};cursor:pointer`;
+    const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    W.innerHTML = `<div style="display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid #ddd;flex-wrap:wrap">
+        <b style="font-size:17px">找出卖断货的和卖不动的</b><span id="wt-tabs" style="display:flex;gap:6px;flex-wrap:wrap"></span><span style="flex:1"></span>
+        <button id="wt-send" style="${bt('#c50', '#fff')}">把勾选的送到「批量操作」</button><button id="wt-x" style="${bt()}">关闭</button></div>
+      <div id="wt-opt" style="padding:6px 12px;border-bottom:1px solid #eee;color:#444;line-height:1.9"></div>
+      <div id="wt-body" style="flex:1;overflow:auto;padding:6px 12px">准备中…</div>`;
+    document.body.appendChild(W);
+    const $ = id => W.querySelector('#' + id);
+    $('wt-x').onclick = () => W.remove();
+    // フリマ 已售出（参考）
+    const fSold = (GM_getValue(FDB, { items: [] }).items || []).filter(r => r.status === 'SOLD');
+    const hashes = GM_getValue(HKEY, {});
+    const need = all.concat(fSold).filter(r => thumbOf(r) && !hashes[r.id]);
+    for (let i = 0; i < need.length; i += 8) {
+      if (!document.getElementById('mbr-watch')) return;
+      $('wt-body').textContent = `识别商品主图：${i}/${need.length}（算过的会记住，下次很快）…`;
+      const part = need.slice(i, i + 8);
+      const hs = await Promise.all(part.map(r => imgHash(thumbOf(r))));
+      part.forEach((r, k) => { if (hs[k]) hashes[r.id] = hs[k]; });
+      if (i % 200 === 0) GM_setValue(HKEY, hashes);
+    }
+    GM_setValue(HKEY, hashes);
+    $('wt-body').textContent = '分组中…'; await sleep(50);
+    const groups = groupItems(all, hashes);
+    const hv = id => hashes[id] ? [parseInt(hashes[id].slice(0, 8), 16), parseInt(hashes[id].slice(8), 16)] : null;
+    const fInfo = fSold.map(r => ({ r, h: hv(r.id), bg: bigrams(sigOf(r.title)) }));
+    const G = groups.map((g, gid) => {
+      const L = g.list, by = st => L.filter(r => r.status === st);
+      const sold = by('sold'), pub = by('public'), stop = by('stopped');
+      const live = L.filter(r => r.status !== 'sold');
+      const sd = sold.map(r => r.days ?? 99999);
+      const gh = L.slice(0, 20).map(r => ({ h: hv(r.id), bg: bigrams(sigOf(r.title)) }));
+      const fCnt = fInfo.filter(m => thickOk(m.r.title, L[0].title) && gh.some(x => { const d = x.h && m.h ? hamming(x.h, m.h) : 99; return d <= 6 || (d <= 14 && jacc(x.bg, m.bg) >= 0.5); })).length;
+      const keep = [...pub].sort((a, b) => (b.likes || 0) - (a.likes || 0) || (b.views || 0) - (a.views || 0))[0];
+      return { gid, g, name: g.name, L, sold: sold.length, pub, stop, fCnt, keepId: keep?.id,
+        lastSold: sd.length ? Math.min(...sd) : null, soldIn: n => sd.filter(d => d <= n * 30).length,
+        earliest: live.length ? Math.floor((now - Math.min(...live.map(r => r.first || now))) / 864e5) : 0,
+        relists: Math.max(0, live.length - 1),
+        views: live.reduce((a, r) => a + (r.views || 0), 0), likes: live.reduce((a, r) => a + (r.likes || 0), 0),
+        price: (pub[0] || sold[0] || L[0]).price, thumb: thumbOf(pub[0] || sold[0] || L[0]) };
+    });
+    const opt = { months: 5, days: 60, relists: 2, likes: 2, hot: 3, few: 1 };
+    const TABS = {
+      out: ['🔴 卖断货了', g => g.soldIn(opt.months) && !g.pub.length,
+        g => `N 个月内卖出过、现在一件都没在卖。停止中的可以直接再出品，没有的要补货。`],
+      low: ['🟠 快断货', g => g.soldIn(opt.months) >= 2 && g.pub.length > 0 && g.pub.length <= opt.few, () => '最近卖得不错，但只剩很少几件在卖，考虑补货。'],
+      slow: ['🔵 卖不动', g => g.pub.length && !g.sold && !g.fCnt && (g.earliest >= opt.days || g.relists >= opt.relists) && g.likes <= opt.likes,
+        () => '在卖，但同款在煤炉和フリマ都没卖出过，挂了很久或重挂过好几次，也没什么人点赞。考虑下架 / 删除 / 大幅降价。'],
+      watch: ['🟣 有人看没人买', g => g.pub.length && !g.soldIn(opt.months) && g.likes >= opt.hot,
+        () => '在卖、最近没卖出，但赞不少。降价时煤炉会通知点过赞的人，可以试试小幅降价。'],
+      dup: ['🟡 重复出品', g => g.pub.length >= 2, () => '同款同时挂了好几件。绿底【建议留下】是赞/浏览最多的那件。分组可能有错，请逐组看。'],
+    };
+    let tab = 'out'; const pick = new Set();
+    function draw() {
+      $('wt-tabs').innerHTML = Object.entries(TABS).map(([k, t]) => `<button data-t="${k}" style="${bt(tab === k ? '#06c' : '#fff', tab === k ? '#fff' : '#222')}">${t[0]} ${G.filter(t[1]).length}</button>`).join('');
+      $('wt-tabs').querySelectorAll('[data-t]').forEach(b => b.onclick = () => { tab = b.dataset.t; draw(); });
+      $('wt-opt').innerHTML = `<b style="color:#06c">${TABS[tab][2]()}</b><br>
+        近 <input id="o-m" type="number" value="${opt.months}" style="width:45px"> 个月算「最近」；卖不动：同款最早 ≥ <input id="o-d" type="number" value="${opt.days}" style="width:55px"> 天或重挂 ≥ <input id="o-r" type="number" value="${opt.relists}" style="width:40px"> 次、合计赞 ≤ <input id="o-l" type="number" value="${opt.likes}" style="width:40px">；
+        有人看：赞 ≥ <input id="o-h" type="number" value="${opt.hot}" style="width:40px">；快断货：在卖 ≤ <input id="o-f" type="number" value="${opt.few}" style="width:40px"> 件。
+        <span style="color:#888">（フリマ 已售出 ${fSold.length} 件参与对比；「同款最早」从存档算，刚开始会偏短）</span>
+        <button id="wt-all" style="${bt()}">全选本页</button> <button id="wt-none" style="${bt()}">全不选</button> <b id="wt-n" style="color:#c00">已选 ${pick.size}</b>`;
+      [['o-m', 'months'], ['o-d', 'days'], ['o-r', 'relists'], ['o-l', 'likes'], ['o-h', 'hot'], ['o-f', 'few']].forEach(([i, k]) => $(i).onchange = e => { opt[k] = +e.target.value || 0; draw(); });
+      const gs = G.filter(TABS[tab][1]).sort((a, b) => tab === 'slow' ? b.earliest - a.earliest : tab === 'watch' ? b.likes - a.likes : b.soldIn(opt.months) - a.soldIn(opt.months) || b.sold - a.sold);
+      // 每行一个商品：在卖的（卖断货那栏没有在卖的，就列停止中的，方便再出品）
+      const rowsOf = g => {
+        const L = tab === 'out' ? (g.stop.length ? g.stop : [g.L.find(r => r.status === 'sold')]) : g.pub;
+        return L.filter(Boolean).sort((a, b) => (b.id === g.keepId) - (a.id === g.keepId)).map((r, k) => ({ r, g, first: k === 0 }));
+      };
+      const rows = gs.flatMap(rowsOf);
+      const canPick = r => r.status === 'public' || r.status === 'stopped';
+      $('wt-all').onclick = () => { rows.forEach(x => { if (canPick(x.r) && !(tab === 'dup' && x.r.id === x.g.keepId)) pick.add(x.r.id); }); draw(); };
+      $('wt-none').onclick = () => { pick.clear(); draw(); };
+      const ST = { public: '<span style="color:#090">出品中</span>', stopped: '<span style="color:#c60">停止中</span>', sold: '<span style="color:#888">已售出</span>' };
+      $('wt-body').innerHTML = rows.length ? `<table style="width:100%;border-collapse:collapse"><thead style="position:sticky;top:0;background:#f0f0f0"><tr>
+        <th></th><th></th><th style="text-align:left">标题</th><th>状态</th><th>价格</th><th>煤炉已售<br>（近 ${opt.months} 月）</th><th>最近卖出</th><th>在卖/停止</th><th>同款最早</th><th>重挂</th><th>合计 浏览/赞</th><th>フリマ 已售</th></tr></thead><tbody>${rows.map(({ r, g, first }) => `
+        <tr style="border-bottom:1px solid #eee;${first ? 'border-top:3px solid #bbb;' : ''}${tab === 'dup' && r.id === g.keepId ? 'background:#eefbe9' : ''}">
+          <td>${canPick(r) ? `<input type="checkbox" data-id="${r.id}" ${pick.has(r.id) ? 'checked' : ''}>` : ''}</td>
+          <td><img src="${thumbOf(r)}" style="width:44px;height:44px;object-fit:cover"></td>
+          <td><a href="/item/${r.id}" target="_blank" style="color:#222">${esc(r.title)}</a>${tab === 'dup' ? (r.id === g.keepId ? ' <b style="color:#090">【建议留下】</b>' : ' <span style="color:#c60">【多出来的】</span>') : ''}</td>
+          <td style="text-align:center">${ST[r.status] || ''}</td>
+          <td style="text-align:right">¥${(r.price || 0).toLocaleString()}</td>
+          ${first ? `<td style="text-align:center">${g.sold}（${g.soldIn(opt.months)}）</td>
+          <td style="text-align:center">${g.lastSold == null ? '-' : g.lastSold >= 180 ? '半年以上' : g.lastSold + ' 天前'}</td>
+          <td style="text-align:center">${g.pub.length} / ${g.stop.length}</td>
+          <td style="text-align:center">${g.earliest} 天</td><td style="text-align:center">${g.relists}</td>
+          <td style="text-align:center">${g.views} / ${g.likes}</td><td style="text-align:center">${g.fCnt}</td>` : '<td colspan="7"></td>'}</tr>`).join('')}</tbody></table>` : '<div style="padding:20px;color:#888">这一类没有商品</div>';
+      $('wt-body').querySelectorAll('[data-id]').forEach(c => c.onchange = () => { c.checked ? pick.add(c.dataset.id) : pick.delete(c.dataset.id); $('wt-n').textContent = `已选 ${pick.size}`; });
+    }
+    $('wt-send').onclick = () => { if (!pick.size) return alert('还没有勾选'); W.remove(); onSend([...pick]); };
+    draw();
   }
 
   // ============ 腾位置：找出 フリマ 卖不动的商品（按同款看） ============
