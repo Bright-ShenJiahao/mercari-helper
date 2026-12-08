@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.84
+// @version      5.85
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3491,17 +3491,17 @@
       const id = m[1], t = (a.textContent || a.title || '').replace(/\s+/g, ' ').trim();
       let rid = id; { let el = a; for (let k = 0; k < 8 && el; k++, el = el.parentElement) { const mm = (el.innerText || el.textContent || '').match(/商品ID[：:]\s*([a-z]\d{6,})/i); if (mm) { if (mm[1].replace(/^[a-z]/i, '') === id.replace(/^[a-z]/i, '')) rid = mm[1]; break; } } }
       const o = out.get(rid) || { id: rid, title: '', price: null, thumb: '' };
-      if (!o.endAt) { let el = a; for (let k = 0; k < 8 && el; k++, el = el.parentElement) { const t = el.innerText || el.textContent || '';
-        if (!/商品ID/.test(t) && k < 7) continue;
-        const now = new Date();
-        let m = t.match(/(\d{1,2})月(\d{1,2})日[^\d\n]{0,6}(\d{1,2})[時:](\d{1,2})/) || t.match(/(\d{1,2})\/(\d{1,2})[^\d\n]{0,4}(\d{1,2}):(\d{2})/);
-        if (m) { const dt = new Date(now.getFullYear(), +m[1] - 1, +m[2], +m[3], +m[4]); if (dt < now - 864e5 * 30) dt.setFullYear(dt.getFullYear() + 1); o.endAt = dt.getTime(); break; }
-        m = t.match(/残り[^\d\n]{0,4}(?:(\d+)日)?\s*(?:(\d+)時間)?\s*(?:(\d+)分)?/);
-        if (m && (m[1] || m[2] || m[3])) { o.endAt = Date.now() + ((+m[1] || 0) * 1440 + (+m[2] || 0) * 60 + (+m[3] || 0)) * 60e3; break; }
-        break; } }
+      { const li = a.closest('li'); const t = (li?.innerText || '').replace(/\s+/g, ' ');
+        if (/商品ID/.test(t)) {
+          const pm = t.match(/([\d,]+)円/); if (pm) o.price = +pm[1].replace(/,/g, '');
+          // 残り時間：「10時間」「3日」「15分」「1日 2時間」，紧挨在「商品ID」前面
+          const tm = t.match(/((?:\d+日\s*)?(?:\d+時間\s*)?(?:\d+分\s*)?)\s*商品ID/);
+          if (tm && tm[1].trim()) { const g = tm[1]; const d = +(g.match(/(\d+)日/) || [0, 0])[1], h = +(g.match(/(\d+)時間/) || [0, 0])[1], mi = +(g.match(/(\d+)分/) || [0, 0])[1];
+            o.endAt = Date.now() + ((d * 24 + h) * 60 + mi) * 60e3; o.endTxt = g.trim(); }
+        } }
       if (t.length > o.title.length) o.title = t;
       const img = a.querySelector('img'); if (img && !o.thumb) o.thumb = img.getAttribute('src') || '';
-      if (o.price == null) { let el = a; for (let k = 0; k < 6 && el; k++, el = el.parentElement) { const pm = (el.textContent || '').match(/([\d,]{3,})\s*円/); if (pm) { o.price = +pm[1].replace(/,/g, ''); break; } } }
+      if (o.price == null && !a.closest('li')) { let el = a; for (let k = 0; k < 6 && el; k++, el = el.parentElement) { const pm = (el.textContent || '').match(/([\d,]{3,})\s*円/); if (pm) { o.price = +pm[1].replace(/,/g, ''); break; } } }
       out.set(rid, o);
     });
     if (!out.size) (doc.body?.innerText || '').split('\n').forEach(l => { const m = l.match(/商品ID[：:]\s*([a-z]?\d{6,})/i); if (m && !out.has(m[1])) out.set(m[1], { id: m[1], title: '', price: null, thumb: '' }); });
@@ -3562,7 +3562,7 @@
         <td style="padding:4px 6px;white-space:nowrap">${R[r.id]?.res ? lab[R[r.id].res] : ''}${R[r.id]?.ended ? '<br><span style="color:#888">已下架</span>' : R[r.id]?.endErr ? '<br><span style="color:#c60">下架失败：' + R[r.id].endErr + '</span>' : ''}${R[r.id]?.relisted ? '<br><span style="color:#06c">已从煤炉出品</span>' : ''}</td>
         <td style="padding:4px 6px;color:#888">${i + 1}</td><td>${r.thumb ? `<img src="${esc(r.thumb)}" style="width:40px;height:40px;object-fit:cover">` : ''}</td>
         <td style="padding:4px 6px"><a href="https://page.auctions.yahoo.co.jp/jp/auction/${r.id}" target="_blank" style="color:#222">${esc(r.title)}</a></td>
-        <td style="padding:4px 6px;color:#888">${r.id}</td><td style="padding:4px 6px;white-space:nowrap;${aSoon(r) ? 'color:#fff;background:#999' : 'color:#888'}">${r.endAt ? (aSoon(r) ? '快结束：还剩 ' + Math.max(0, Math.round((r.endAt - Date.now()) / 3600e3)) + ' 小时' : '结束 ' + new Date(r.endAt).toLocaleString().slice(5, -3)) : ''}</td><td style="padding:4px 6px;text-align:right">${r.price != null ? '¥' + r.price.toLocaleString() : ''}</td></tr>`).join('')}</table>` : '';
+        <td style="padding:4px 6px;color:#888">${r.id}</td><td style="padding:4px 6px;white-space:nowrap;${aSoon(r) ? 'color:#fff;background:#999' : 'color:#888'}">${r.endAt ? (aSoon(r) ? '快结束：还剩 ' + Math.max(0, Math.round((r.endAt - Date.now()) / 3600e3)) + ' 小时' : '还剩 ' + (r.endTxt || Math.round((r.endAt - Date.now()) / 3600e3) + '小时')) : ''}</td><td style="padding:4px 6px;text-align:right">${r.price != null ? '¥' + r.price.toLocaleString() : ''}</td></tr>`).join('')}</table>` : '';
     };
     // 翻页：在这个标签页里点「次へ」（页面是脚本渲染的，直接下载网页拿不到内容）；整页刷新也能接着抓
     const run = async () => {
