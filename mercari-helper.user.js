@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.81
+// @version      5.82
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3526,6 +3526,7 @@
         <select id="al-flt" style="padding:5px"><option value="">全部</option><option value="mu">只看搜不到+不确定</option><option value="miss">只看搜不到</option><option value="ok">只看搜得到</option><option value="unk">只看不确定</option><option value="none">只看没核对</option></select>
         <span style="border-left:1px solid #ccc;height:24px"></span>
         <button id="al-ckall" style="${bt()}">全选当前显示的</button><button id="al-cknone" style="${bt()}">全不选</button>
+        下架间隔 <input id="al-eg1" type="number" value="${GM_getValue('mbr_aegap', { a: 5, b: 10 }).a}" style="width:45px">~<input id="al-eg2" type="number" value="${GM_getValue('mbr_aegap', { a: 5, b: 10 }).b}" style="width:45px">秒
         <button id="al-endsel" style="${bt('#c00', '#fff')}">下架已勾选的</button><b id="al-cknum" style="color:#c00"></b>
         <button id="al-log" style="${bt('#555', '#fff')}">下架记录</button>
         <button id="al-a2m" style="${bt('#7a3', '#fff')}">搜不到的 → 对应煤炉</button>
@@ -3583,6 +3584,28 @@
     };
     $('al-go').onclick = () => { GM_setValue('mbr_aprog', { all: {}, page: 0, running: true }); run(); };
     if (GM_getValue('mbr_aprog', null)?.running) setTimeout(run, 500);
+    const runEnd = async list => {
+      let A = Math.max(2, +$('al-eg1').value || 5), B = Math.max(A, +$('al-eg2').value || A); GM_setValue('mbr_aegap', { a: A, b: B });
+      let ok = 0, skip = 0, ng = 0, cf = 0;
+      const isEnded = id => new Promise(res => GM_xmlhttpRequest({ method: 'GET', timeout: 20000, url: 'https://page.auctions.yahoo.co.jp/jp/auction/' + id,
+        onload: x => res(/このオークションは終了しています|オークションは終了しました/.test(x.responseText || '')), onerror: () => res(false), ontimeout: () => res(false) }));
+      for (let k = 0; k < list.length && document.getElementById('mbr-alist'); k++) {
+        const id = list[k].id;
+        $('al-st').textContent = `下架中 ${k + 1}/${list.length}（成功 ${ok}，已结束跳过 ${skip}，失败跳过 ${ng}）`;
+        const R2 = GM_getValue('mbr_achk', {});
+        if (await isEnded(id)) {   // 已经结束了（自动结束 / 之前下架过）：不用动，跳过
+          skip++; R2[id] = { ...(R2[id] || {}), alreadyEnded: Date.now() }; GM_setValue('mbr_achk', R2); continue;
+        }
+        const res = await aucEnd(id);
+        const R3 = GM_getValue('mbr_achk', {});
+        if (res.ok) { ok++; cf = 0; aSel.delete(id); R3[id] = { ...(R3[id] || {}), ended: Date.now(), endErr: undefined }; }
+        else { ng++; cf++; R3[id] = { ...(R3[id] || {}), endErr: res.msg }; }
+        GM_setValue('mbr_achk', R3);
+        if (cf >= 5) { alert('连续 5 件下架失败（' + res.msg + '），可能是登录掉了或网络问题，已停止。'); break; }
+        if (k + 1 < list.length) await sleep(rand(A * 1000, B * 1000));
+      }
+      show(); cknum(); alert(`下架结束：成功 ${ok}｜本来就结束了 ${skip}｜失败跳过 ${ng}\n详情看「下架记录」`);
+    };
     $('al-flt').onchange = () => show();
     const cknum = () => { $('al-cknum').textContent = aSel.size ? `已选 ${aSel.size}` : ''; };
     $('al-body').addEventListener('change', e => { const c = e.target.closest('.al-ck'); if (!c) return; c.checked ? aSel.add(c.dataset.id) : aSel.delete(c.dataset.id); cknum(); });
@@ -3594,17 +3617,7 @@
       if (!list.length) return alert('还没有勾选');
       if (!confirm(`下架（出品取消）已勾选的 ${list.length} 件：\n\n${list.slice(0, 8).map(r => '・' + r.title.slice(0, 40)).join('\n')}${list.length > 8 ? '\n…' : ''}\n\n有人出价的会跳过。下架后不能恢复。确定？`)) return;
       if (prompt(`再确认一次：请输入件数「${list.length}」`) !== String(list.length)) return alert('件数不对，已取消');
-      let ok = 0, ng = 0, cf = 0;
-      for (let k = 0; k < list.length && document.getElementById('mbr-alist'); k++) {
-        $('al-st').textContent = `下架中 ${k + 1}/${list.length}（成功 ${ok}，跳过 ${ng}）`;
-        const res = await aucEnd(list[k].id);
-        const R2 = GM_getValue('mbr_achk', {});
-        if (res.ok) { ok++; cf = 0; aSel.delete(list[k].id); R2[list[k].id] = { ...(R2[list[k].id] || {}), ended: Date.now() }; } else { ng++; cf++; R2[list[k].id] = { ...(R2[list[k].id] || {}), endErr: res.msg }; }
-        GM_setValue('mbr_achk', R2);
-        if (cf >= 3) { alert('连续 3 件下架失败（' + res.msg + '），已停止。截图给 Claude 看看。'); break; }
-        await sleep(rand(5000, 10000));
-      }
-      show(); cknum(); alert(`下架结束：成功 ${ok}，跳过 ${ng}`);
+      await runEnd(list);
     };
     $('al-a2m').onclick = () => openA2M();
     $('al-log').onclick = () => {
@@ -3627,6 +3640,8 @@
         <div style="flex:1;overflow:auto;padding:6px 12px">
           ${cnt('ok') ? '<div style="background:#fee;color:#c00;padding:6px 10px;margin:4px 0;border-radius:6px">⚠ 有「搜得到」的商品被下架了，请看一下是不是你手动勾选的。</div>' : ''}
           <h3 style="margin:8px 0">已下架（新的在上面）</h3><table style="width:100%;border-collapse:collapse">${ok.map(row).join('') || '<tr><td style="color:#888;padding:8px">还没有</td></tr>'}</table>
+          ${(() => { const ae = Object.entries(R).filter(([, x]) => x.alreadyEnded && !x.ended).map(([id, x]) => ({ id, x, r: byId[id] || { title: '(清单里已经没有)' } }));
+            return ae.length ? `<h3 style="margin:14px 0 8px;color:#888">本来就已经结束（自动结束等），跳过 ${ae.length} 件</h3><table style="width:100%;border-collapse:collapse">${ae.map(y => `<tr style="border-bottom:1px solid #eee"><td style="padding:4px 8px"><a href="https://page.auctions.yahoo.co.jp/jp/auction/${y.id}" target="_blank" style="color:#666">${String(y.r.title).replace(/</g, '&lt;')}</a></td><td style="padding:4px 8px;color:#888">${y.id}</td></tr>`).join('')}</table>` : ''; })()}
           ${ng.length ? `<h3 style="margin:14px 0 8px;color:#c60">下架失败（没动，请手动看）</h3><table style="width:100%;border-collapse:collapse">${ng.map(row).join('')}</table>` : ''}
         </div>`;
       W.appendChild(V);
@@ -3639,17 +3654,7 @@
       if (!list.length) return alert('没有「搜不到」的（或者都已经下架了）');
       if (!confirm(`下架（出品取消）「搜不到」的 ${list.length} 件：\n\n${list.slice(0, 8).map(r => '・' + r.title.slice(0, 40)).join('\n')}${list.length > 8 ? '\n…' : ''}\n\n有人出价的会跳过。下架后不能恢复。确定？`)) return;
       if (prompt(`再确认一次：请输入件数「${list.length}」`) !== String(list.length)) return alert('件数不对，已取消');
-      let ok = 0, ng = 0, cf = 0;
-      for (let k = 0; k < list.length && document.getElementById('mbr-alist'); k++) {
-        $('al-st').textContent = `下架中 ${k + 1}/${list.length}（成功 ${ok}，跳过 ${ng}）`;
-        const res = await aucEnd(list[k].id);
-        const R2 = GM_getValue('mbr_achk', {});
-        if (res.ok) { ok++; cf = 0; R2[list[k].id] = { ...R2[list[k].id], ended: Date.now() }; } else { ng++; cf++; R2[list[k].id] = { ...R2[list[k].id], endErr: res.msg }; }
-        GM_setValue('mbr_achk', R2);
-        if (cf >= 3) { alert('连续 3 件下架失败（' + res.msg + '），已停止。截图给 Claude 看看。'); break; }
-        await sleep(rand(5000, 10000));
-      }
-      show(); alert(`下架结束：成功 ${ok}，跳过 ${ng}`);
+      await runEnd(list);
     };
     let chkRun = false;
     $('al-stop').onclick = () => { chkRun = false; $('al-st').textContent += '　（做完当前这件就停）'; };
