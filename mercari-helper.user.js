@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.88
+// @version      5.89
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3551,6 +3551,7 @@
       W.querySelector('#al-pbar').style.width = pct + '%';
       W.querySelector('#al-pnum').textContent = `${cur} / ${total || '?'}（${pct}%）${extra}`; };
     const aSel = new Set();
+    let aLimit = 200;
     const show = () => {
       const d = GM_getValue(AKEY, null);
       $('al-st').textContent = d ? `共 ${d.items.length} 件（${new Date(d.at).toLocaleString()} 抓取）` : '还没有抓取';
@@ -3559,12 +3560,13 @@
       const f = $('al-flt').value;
       const n = { ok: 0, miss: 0, unk: 0 }; if (d) d.items.forEach(r => { const x = R[r.id]?.res; if (x) n[x]++; });
       if (d) $('al-st').textContent = `出品中 ${d.items.filter(r => !R[r.id]?.ended && !R[r.id]?.alreadyEnded && !/^\s*(取り消し|取消)/.test(r.title)).length} 件（已下架的在「下架记录」）｜24 小时内结束 ${d.items.filter(aSoon).length}（不核对、不下架）｜搜得到 ${n.ok}｜搜不到 ${n.miss}｜不确定 ${n.unk}｜没核对 ${d.items.length - n.ok - n.miss - n.unk}`;
-      $('al-body').innerHTML = d ? `<table style="width:100%;border-collapse:collapse">${d.items.map((r, i) => ({ r, i })).filter(({ r }) => !R[r.id]?.ended && !R[r.id]?.alreadyEnded && !/^\s*(取り消し|取消)/.test(r.title)).filter(({ r }) => !f || (f === 'none' ? !R[r.id] : f === 'mu' ? ['miss', 'unk'].includes(R[r.id]?.res) : R[r.id]?.res === f)).map(({ r, i }) => `<tr style="border-bottom:1px solid #eee">
+      $('al-body').innerHTML = d ? `<table style="width:100%;border-collapse:collapse">${d.items.map((r, i) => ({ r, i })).filter(({ r }) => !R[r.id]?.ended && !R[r.id]?.alreadyEnded && !/^\s*(取り消し|取消)/.test(r.title)).filter(({ r }) => !f || (f === 'none' ? !R[r.id] : f === 'mu' ? ['miss', 'unk'].includes(R[r.id]?.res) : R[r.id]?.res === f)).slice(0, aLimit).map(({ r, i }) => `<tr style="border-bottom:1px solid #eee">
         <td><input type="checkbox" class="al-ck" data-id="${r.id}" ${aSel.has(r.id) ? 'checked' : ''} ${R[r.id]?.ended || aSoon(r) ? 'disabled' : ''}></td>
         <td style="padding:4px 6px;white-space:nowrap">${R[r.id]?.res ? lab[R[r.id].res] : ''}${R[r.id]?.ended ? '<br><span style="color:#888">已下架</span>' : R[r.id]?.endErr ? '<br><span style="color:#c60">下架失败：' + R[r.id].endErr + '</span>' : ''}${R[r.id]?.relisted ? '<br><span style="color:#06c">已从煤炉出品</span>' : ''}</td>
-        <td style="padding:4px 6px;color:#888">${i + 1}</td><td>${r.thumb ? `<img src="${esc(r.thumb)}" style="width:40px;height:40px;object-fit:cover">` : ''}</td>
+        <td style="padding:4px 6px;color:#888">${i + 1}</td><td>${r.thumb ? `<img loading="lazy" src="${esc(r.thumb)}" style="width:40px;height:40px;object-fit:cover">` : ''}</td>
         <td style="padding:4px 6px"><a href="https://page.auctions.yahoo.co.jp/jp/auction/${r.id}" target="_blank" style="color:#222">${esc(r.title)}</a></td>
-        <td style="padding:4px 6px;color:#888">${r.id}</td><td style="padding:4px 6px;white-space:nowrap;${aSoon(r) ? 'color:#fff;background:#999' : 'color:#888'}">${r.endAt ? (aSoon(r) ? '快结束：还剩 ' + Math.max(0, Math.round((r.endAt - Date.now()) / 3600e3)) + ' 小时' : '还剩 ' + (r.endTxt || Math.round((r.endAt - Date.now()) / 3600e3) + '小时')) : ''}</td><td style="padding:4px 6px;text-align:right">${r.price != null ? '¥' + r.price.toLocaleString() : ''}</td></tr>`).join('')}</table>` : '';
+        <td style="padding:4px 6px;color:#888">${r.id}</td><td style="padding:4px 6px;white-space:nowrap;${aSoon(r) ? 'color:#fff;background:#999' : 'color:#888'}">${r.endAt ? (aSoon(r) ? '快结束：还剩 ' + Math.max(0, Math.round((r.endAt - Date.now()) / 3600e3)) + ' 小时' : '还剩 ' + (r.endTxt || Math.round((r.endAt - Date.now()) / 3600e3) + '小时')) : ''}</td><td style="padding:4px 6px;text-align:right">${r.price != null ? '¥' + r.price.toLocaleString() : ''}</td></tr>`).join('')}</table>` + `<div style="padding:10px;text-align:center"><button id="al-more" style="padding:6px 20px">显示更多（现在显示前 ${aLimit} 件）</button></div>` : '';
+      const mb = W.querySelector('#al-more'); if (mb) mb.onclick = () => { aLimit += 300; show(); };
     };
     // 翻页：直接打开 ?page=N（每页 50 件），读完这一页再打开下一页；进度存起来，整页刷新后接着做。
     // 只有「网址的页码 = 进度里要读的页码」的那个标签页会接着做，别的标签页不会抢着写
