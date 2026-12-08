@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.77
+// @version      5.78
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3684,7 +3684,8 @@
     await sleep(1500);
     const txt = () => document.body.innerText;
     if (/取り消しました|取消しました|出品を取り消し(まし)?た|終了しました/.test(txt())) return fin('done', '本来就已经结束了');
-    if (/入札者|入札があります|入札がある/.test(txt()) && !/入札者はいません|入札はありません/.test(txt())) return fin('fail', '有人出价，跳过（请手动处理）');
+    // 页面上本来就有「入札者がいる場合は…」的固定说明，不能拿来判断有没有人出价；有人出价时取消页会多出入札者的选项
+    if (document.querySelector('input[name*="bidder" i], select[name*="bidder" i]') || /入札者を(削除|取り消)/.test(txt())) return fin('fail', '有人出价，跳过（请手动处理）');
     const b1 = clickable(/^(取り消す|出品を取り消す|取り消しする|確認する|次へ)$/);
     if (!b1) return fin('fail', '找不到取消按钮');
     await sleep(rand(800, 1500)); b1.click();
