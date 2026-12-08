@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.89
+// @version      5.90
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3488,6 +3488,7 @@
   function parseAucList(doc, base) {
     const out = new Map();
     doc.querySelectorAll('a[href*="/jp/auction/"]').forEach(a => {
+      if (a.closest('[id^="mbr-"]')) return;   // 跳过助手自己窗口里的链接（清单窗口里也有每件商品的链接）
       const m = a.href.match(/\/jp\/auction\/([a-z]?\d{6,})/i); if (!m) return;
       const id = m[1], t = (a.textContent || a.title || '').replace(/\s+/g, ' ').trim();
       let rid = id; { let el = a; for (let k = 0; k < 8 && el; k++, el = el.parentElement) { const mm = (el.innerText || el.textContent || '').match(/商品ID[：:]\s*([a-z]\d{6,})/i); if (mm) { if (mm[1].replace(/^[a-z]/i, '') === id.replace(/^[a-z]/i, '')) rid = mm[1]; break; } } }
@@ -3506,7 +3507,7 @@
       if (o.price == null && !a.closest('li')) { let el = a; for (let k = 0; k < 6 && el; k++, el = el.parentElement) { const pm = (el.textContent || '').match(/([\d,]{3,})\s*円/); if (pm) { o.price = +pm[1].replace(/,/g, ''); break; } } }
       out.set(rid, o);
     });
-    if (!out.size) (doc.body?.innerText || '').split('\n').forEach(l => { const m = l.match(/商品ID[：:]\s*([a-z]?\d{6,})/i); if (m && !out.has(m[1])) out.set(m[1], { id: m[1], title: '', price: null, thumb: '' }); });
+    if (!out.size) ([...doc.body.childNodes].filter(n => !(n.id || '').startsWith('mbr-')).map(n => n.innerText || n.textContent || '').join('\n')).split('\n').forEach(l => { const m = l.match(/商品ID[：:]\s*([a-z]?\d{6,})/i); if (m && !out.has(m[1])) out.set(m[1], { id: m[1], title: '', price: null, thumb: '' }); });
     const next = [...doc.querySelectorAll('a')].find(a => /^(次へ|次の\d*件|次のページ|>)$/.test(a.textContent.trim()) || /次へ/.test(a.textContent.trim()));
     return { items: [...out.values()], next: next ? new URL(next.getAttribute('href'), base).href : null };
   }
