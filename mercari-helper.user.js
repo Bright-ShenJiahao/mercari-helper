@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.80
+// @version      5.81
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3527,6 +3527,7 @@
         <span style="border-left:1px solid #ccc;height:24px"></span>
         <button id="al-ckall" style="${bt()}">全选当前显示的</button><button id="al-cknone" style="${bt()}">全不选</button>
         <button id="al-endsel" style="${bt('#c00', '#fff')}">下架已勾选的</button><b id="al-cknum" style="color:#c00"></b>
+        <button id="al-log" style="${bt('#555', '#fff')}">下架记录</button>
         <button id="al-a2m" style="${bt('#7a3', '#fff')}">搜不到的 → 对应煤炉</button>
         <button id="al-end" style="${bt('#c00', '#fff')}">搜不到的 一口气下架</button>
         <span id="al-st" style="color:#666"></span><span style="flex:1"></span><button id="al-x" style="${bt()}">关闭</button></div>
@@ -3606,6 +3607,31 @@
       show(); cknum(); alert(`下架结束：成功 ${ok}，跳过 ${ng}`);
     };
     $('al-a2m').onclick = () => openA2M();
+    $('al-log').onclick = () => {
+      const d = GM_getValue(AKEY, { items: [] }), R = GM_getValue('mbr_achk', {});
+      const byId = Object.fromEntries(d.items.map(r => [r.id, r]));
+      const rows = Object.entries(R).filter(([, x]) => x.ended || x.endErr).map(([id, x]) => ({ id, x, r: byId[id] || { title: '(清单里已经没有)', id } }))
+        .sort((a, b) => (b.x.ended || 0) - (a.x.ended || 0));
+      const ok = rows.filter(y => y.x.ended), ng = rows.filter(y => !y.x.ended);
+      const cnt = k => ok.filter(y => (y.x.res || 'none') === k).length;
+      const LB = { miss: '<b style="color:#c00">搜不到</b>', ok: '<b style="color:#090">搜得到</b>', unk: '<span style="color:#c90">不确定</span>', none: '<span style="color:#888">没核对</span>' };
+      const V = document.createElement('div');
+      V.style.cssText = 'position:fixed;inset:40px;z-index:2147483647;background:#fff;border-radius:10px;box-shadow:0 4px 30px rgba(0,0,0,.5);display:flex;flex-direction:column;font-size:14px;color:#222';
+      const row = y => `<tr style="border-bottom:1px solid #eee"><td style="padding:4px 8px;white-space:nowrap">${LB[y.x.res || 'none']}</td>
+        <td style="padding:4px 8px;white-space:nowrap;color:#666">${y.x.ended ? new Date(y.x.ended).toLocaleString() : ''}</td>
+        <td style="padding:4px 8px"><a href="https://page.auctions.yahoo.co.jp/jp/auction/${y.id}" target="_blank" style="color:#222">${String(y.r.title).replace(/</g, '&lt;')}</a>${y.x.relisted ? ' <span style="color:#06c">（已从煤炉重新出品）</span>' : ''}</td>
+        <td style="padding:4px 8px;color:#888">${y.id}</td>${y.x.ended ? '' : `<td style="padding:4px 8px;color:#c60">${String(y.x.endErr || '').replace(/</g, '&lt;')}</td>`}</tr>`;
+      V.innerHTML = `<div style="display:flex;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid #ddd">
+          <b style="font-size:17px">下架记录</b><span>已下架 <b>${ok.length}</b> 件：搜不到 <b style="color:#c00">${cnt('miss')}</b>｜搜得到 <b style="color:#090">${cnt('ok')}</b>｜不确定 ${cnt('unk')}｜没核对 ${cnt('none')}｜下架失败 <b style="color:#c60">${ng.length}</b></span>
+          <span style="flex:1"></span><button id="lg-x" style="${bt()}">关闭</button></div>
+        <div style="flex:1;overflow:auto;padding:6px 12px">
+          ${cnt('ok') ? '<div style="background:#fee;color:#c00;padding:6px 10px;margin:4px 0;border-radius:6px">⚠ 有「搜得到」的商品被下架了，请看一下是不是你手动勾选的。</div>' : ''}
+          <h3 style="margin:8px 0">已下架（新的在上面）</h3><table style="width:100%;border-collapse:collapse">${ok.map(row).join('') || '<tr><td style="color:#888;padding:8px">还没有</td></tr>'}</table>
+          ${ng.length ? `<h3 style="margin:14px 0 8px;color:#c60">下架失败（没动，请手动看）</h3><table style="width:100%;border-collapse:collapse">${ng.map(row).join('')}</table>` : ''}
+        </div>`;
+      W.appendChild(V);
+      V.querySelector('#lg-x').onclick = () => V.remove();
+    };
     $('al-end').onclick = async () => {
       const d = GM_getValue(AKEY, null); if (!d) return alert('先抓取清单');
       const R = GM_getValue('mbr_achk', {});
