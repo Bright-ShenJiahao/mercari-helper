@@ -4,12 +4,12 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.70
+// @version      5.71
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
 // @match        https://auctions.yahoo.co.jp/sell/*
-// @match        https://auctions.yahoo.co.jp/my/*
+// @match        https://auctions.yahoo.co.jp/*
 // @match        https://auctions.yahoo.co.jp/openuser/*
 // @match        https://paypayfleamarket.yahoo.co.jp/*
 // @match        https://auctions.yahoo.co.jp/jp/auction/*
@@ -3468,7 +3468,7 @@
     if (document.getElementById('mbr-abtn')) return;
     const b = document.createElement('button');
     b.id = 'mbr-abtn'; b.textContent = 'ヤフオク 出品中清单';
-    b.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483646;padding:10px 16px;border:none;border-radius:8px;background:#c50;color:#fff;font-size:15px;font-weight:bold;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.3)';
+    b.style.cssText = 'position:fixed;right:16px;top:120px;z-index:2147483647;padding:10px 16px;border:none;border-radius:8px;background:#c50;color:#fff;font-size:15px;font-weight:bold;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.3)';
     b.onclick = openAucList;
     document.body.appendChild(b);
   }
@@ -3483,6 +3483,7 @@
       if (o.price == null) { let el = a; for (let k = 0; k < 6 && el; k++, el = el.parentElement) { const pm = (el.textContent || '').match(/([\d,]{3,})\s*円/); if (pm) { o.price = +pm[1].replace(/,/g, ''); break; } } }
       out.set(id, o);
     });
+    if (!out.size) (doc.body?.innerText || '').split('\n').forEach(l => { const m = l.match(/商品ID[：:]\s*([a-z]?\d{6,})/i); if (m && !out.has(m[1])) out.set(m[1], { id: m[1], title: '', price: null, thumb: '' }); });
     const next = [...doc.querySelectorAll('a')].find(a => /^(次へ|次の\d*件|次のページ|>)$/.test(a.textContent.trim()) || /次へ/.test(a.textContent.trim()));
     return { items: [...out.values()], next: next ? new URL(next.getAttribute('href'), base).href : null };
   }
@@ -3570,7 +3571,7 @@
       toast(`助手 ${ver} 已加载｜${m ? `任务 ${m.i + 1}/${m.tasks?.length} ${t ? PLAT[t.plat].name : '?'}｜状态 ${m.phase}｜${m.ts ? Math.round((Date.now() - m.ts) / 1000) + ' 秒前派发' : '没有派发时间'}｜派发者 ${m.firedBy || '?'}${m.dupFire ? `｜拦下重复派发 ${m.dupFire} 次(${m.dupBy})` : ''}${m.dupPage ? `｜关掉重复页面 ${m.dupPage} 个` : ''}` : '没有任务'}`, '#777');
     }
     if (location.hostname === 'paypayfleamarket-sec.yahoo.co.jp') { if (/^\/item\/add/.test(p)) once('flea', fleaPage); return; }
-    if (location.hostname === 'auctions.yahoo.co.jp') { if (/^\/(my|openuser)\//.test(p)) { aucListButton(); return; } once('auc:' + p, aucPage); return; }
+    if (location.hostname === 'auctions.yahoo.co.jp') { if (!/^\/(sell|jp)\//.test(p)) { aucListButton(); return; } once('auc:' + p, aucPage); return; }
     addPanelButton();   // 任何页面都显示
     if (/^\/item\//.test(p)) once('item:' + idFromPath(), itemPage);
     else if (/^\/sell\/create/.test(p)) once('sell', sellPage);
