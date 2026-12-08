@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.91
+// @version      5.92
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3560,9 +3560,9 @@
       const lab = { ok: '<span style="color:#090">搜得到</span>', miss: '<b style="color:#c00">搜不到</b>', unk: '<span style="color:#c90">不确定</span>', auto: '<span style="color:#888">已到期结束</span>' };
       const f = $('al-flt').value;
       const n = { ok: 0, miss: 0, unk: 0 }; if (d) d.items.forEach(r => { const x = R[r.id]?.res; if (x) n[x]++; });
-      if (d) $('al-st').textContent = `出品中 ${d.items.filter(r => !R[r.id]?.ended && !R[r.id]?.alreadyEnded && !/^\s*(取り消し|取消)/.test(r.title)).length} 件（已下架的在「下架记录」）｜24 小时内结束 ${d.items.filter(aSoon).length}（会核对，不参与一口气下架）｜搜得到 ${n.ok}｜搜不到 ${n.miss}｜不确定 ${n.unk}｜没核对 ${d.items.length - n.ok - n.miss - n.unk}`;
+      if (d) $('al-st').textContent = `出品中 ${d.items.filter(r => !R[r.id]?.ended && !R[r.id]?.alreadyEnded && !/^\s*(取り消し|取消)/.test(r.title)).length} 件（已下架的在「下架记录」）｜24 小时内结束 ${d.items.filter(aSoon).length}（会核对；搜不到的也会一起下架）｜搜得到 ${n.ok}｜搜不到 ${n.miss}｜不确定 ${n.unk}｜没核对 ${d.items.length - n.ok - n.miss - n.unk}`;
       $('al-body').innerHTML = d ? `<table style="width:100%;border-collapse:collapse">${d.items.map((r, i) => ({ r, i })).filter(({ r }) => !R[r.id]?.ended && !R[r.id]?.alreadyEnded && !/^\s*(取り消し|取消)/.test(r.title)).filter(({ r }) => !f || (f === 'none' ? !R[r.id] : f === 'mu' ? ['miss', 'unk'].includes(R[r.id]?.res) : R[r.id]?.res === f)).slice(0, aLimit).map(({ r, i }) => `<tr style="border-bottom:1px solid #eee">
-        <td><input type="checkbox" class="al-ck" data-id="${r.id}" ${aSel.has(r.id) ? 'checked' : ''} ${R[r.id]?.ended || aSoon(r) ? 'disabled' : ''}></td>
+        <td><input type="checkbox" class="al-ck" data-id="${r.id}" ${aSel.has(r.id) ? 'checked' : ''} ${R[r.id]?.ended ? 'disabled' : ''}></td>
         <td style="padding:4px 6px;white-space:nowrap">${R[r.id]?.res ? lab[R[r.id].res] : ''}${R[r.id]?.ended ? '<br><span style="color:#888">已下架</span>' : R[r.id]?.endErr ? '<br><span style="color:#c60">下架失败：' + R[r.id].endErr + '</span>' : ''}${R[r.id]?.relisted ? '<br><span style="color:#06c">已从煤炉出品</span>' : ''}</td>
         <td style="padding:4px 6px;color:#888">${i + 1}</td><td>${r.thumb ? `<img loading="lazy" src="${esc(r.thumb)}" style="width:40px;height:40px;object-fit:cover">` : ''}</td>
         <td style="padding:4px 6px"><a href="https://page.auctions.yahoo.co.jp/jp/auction/${r.id}" target="_blank" style="color:#222">${esc(r.title)}</a></td>
@@ -3637,7 +3637,7 @@
     $('al-cknone').onclick = () => { aSel.clear(); show(); cknum(); };
     $('al-endsel').onclick = async () => {
       const d = GM_getValue(AKEY, null); if (!d) return;
-      const list = d.items.filter(r => aSel.has(r.id) && !aSoon(r) && !GM_getValue('mbr_achk', {})[r.id]?.ended);
+      const list = d.items.filter(r => aSel.has(r.id) && !GM_getValue('mbr_achk', {})[r.id]?.ended);
       if (!list.length) return alert('还没有勾选');
       if (!confirm(`下架（出品取消）已勾选的 ${list.length} 件：\n\n${list.slice(0, 8).map(r => '・' + r.title.slice(0, 40)).join('\n')}${list.length > 8 ? '\n…' : ''}\n\n有人出价的会跳过。下架后不能恢复。确定？`)) return;
       if (prompt(`再确认一次：请输入件数「${list.length}」`) !== String(list.length)) return alert('件数不对，已取消');
@@ -3674,7 +3674,7 @@
     $('al-end').onclick = async () => {
       const d = GM_getValue(AKEY, null); if (!d) return alert('先抓取清单');
       const R = GM_getValue('mbr_achk', {});
-      const list = d.items.filter(r => R[r.id]?.res === 'miss' && !R[r.id].ended && !aSoon(r));
+      const list = d.items.filter(r => R[r.id]?.res === 'miss' && !R[r.id].ended);
       if (!list.length) return alert('没有「搜不到」的（或者都已经下架了）');
       if (!confirm(`下架（出品取消）「搜不到」的 ${list.length} 件：\n\n${list.slice(0, 8).map(r => '・' + r.title.slice(0, 40)).join('\n')}${list.length > 8 ? '\n…' : ''}\n\n有人出价的会跳过。下架后不能恢复。确定？`)) return;
       if (prompt(`再确认一次：请输入件数「${list.length}」`) !== String(list.length)) return alert('件数不对，已取消');
