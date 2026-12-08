@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.73
+// @version      5.74
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -14,6 +14,7 @@
 // @match        https://paypayfleamarket.yahoo.co.jp/*
 // @match        https://auctions.yahoo.co.jp/jp/auction/*
 // @match        https://page.auctions.yahoo.co.jp/jp/auction/*
+// @match        https://page.auctions.yahoo.co.jp/jp/show/*
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
@@ -24,6 +25,7 @@
 // @connect      yimg.jp
 // @connect      paypayfleamarket.yahoo.co.jp
 // @connect      auctions.yahoo.co.jp
+// @connect      page.auctions.yahoo.co.jp
 // @grant        window.close
 // @run-at       document-idle
 // ==/UserScript==
@@ -692,19 +694,27 @@
         col.appendChild(b);
       });
       document.getElementById('mbr-btnbox')?.appendChild(col);
+      // ヤフオク 清单派来的「从煤炉出品到 ヤフオク」：自动点单件出品
+      const cq = GM_getValue('mbr_a2m_cur', null);
+      if (cq && cq.id === itemId && !cq.runId && Date.now() - cq.ts < 120e3) {
+        setTimeout(() => { const c2 = GM_getValue('mbr_a2m_cur', null); if (!c2 || c2.token !== cq.token || c2.runId) return;
+          const rid = singleList('a', !!cq.auto); GM_setValue('mbr_a2m_cur', { ...c2, runId: rid || 'fail' }); }, 2500);
+      }
     }, 500);
 
-    function singleList(k) {
+    function singleList(k, auto = false) {
       const src = readFn();
       if (!src) return toast('读不到这件商品的信息', '#c00');
       const m0 = getM();
       if (m0 && (m0.phase === 'run' || m0.phase === 'wait') && m0.ts && Date.now() - m0.ts < 30 * 60e3) return toast('还有出品任务在进行，等它结束（或点「停止」）再试', '#c00');
       const cat = mapCategory(src.crumbs, src.raw);
       const task = { plat: k, title: src.raw, price: src.price, cat: k === 'f' ? cat.flea : k === 'a' ? cat.auc : undefined,
-        fship: 'JAPAN_POST', ship: 'ship_delivery_yupacket', mship: k === 'm' ? 'ゆうゆうメルカリ便' : undefined, auto: false, manual: true };
-      setM({ tasks: [task], i: 0, phase: 'run', runId: Date.now().toString(36), owner: TAB_ID, itemUrl: location.href, dry: false, cat, src,
+        fship: 'JAPAN_POST', ship: 'ship_delivery_yupacket', mship: k === 'm' ? 'ゆうゆうメルカリ便' : undefined, auto, manual: !auto };
+      const runId = Date.now().toString(36);
+      setM({ tasks: [task], i: 0, phase: 'run', runId, owner: TAB_ID, itemUrl: location.href, dry: false, cat, src,
         memKey, gap: null, nextNo: { prefix: '' }, msg: '' });
       fire();
+      return runId;
     }
 
     function openDialog() {
@@ -3504,6 +3514,8 @@
         核对搜索：第 <input id="al-from" type="number" value="1" style="width:60px"> ~ <input id="al-to" type="number" value="50" style="width:60px"> 件
         <button id="al-chk" style="${bt('#c50', '#fff')}">开始核对</button><button id="al-stop" style="${bt()}">暂停</button>
         <select id="al-flt" style="padding:5px"><option value="">全部</option><option value="miss">只看搜不到</option><option value="ok">只看搜得到</option><option value="unk">只看不确定</option><option value="none">只看没核对</option></select>
+        <button id="al-a2m" style="${bt('#7a3', '#fff')}">搜不到的 → 对应煤炉</button>
+        <button id="al-end" style="${bt('#c00', '#fff')}">搜不到的 一口气下架</button>
         <span id="al-st" style="color:#666"></span><span style="flex:1"></span><button id="al-x" style="${bt()}">关闭</button></div>
       <div style="padding:6px 12px;background:#f6f6f6;color:#444;line-height:1.7">① 先打开 My オク 的「<b>出品中</b>」列表第 1 页，点「从这一页开始抓取」（自动翻页，只读）。<br>
         ② 核对搜索：用每件的标题去<b>公开搜索</b>（不带登录信息），看结果里有没有这件。每件隔 20~40 秒，只查不改；出现验证码、访问限制或连续 3 次出错会自动停。结果会保存，可以分几次做。<b>这个标签页请保持在前台</b>，放后台 Chrome 会把它拖得很慢。</div>
@@ -3520,7 +3532,7 @@
       const n = { ok: 0, miss: 0, unk: 0 }; if (d) d.items.forEach(r => { const x = R[r.id]?.res; if (x) n[x]++; });
       if (d) $('al-st').textContent = `共 ${d.items.length} 件｜搜得到 ${n.ok}｜搜不到 ${n.miss}｜不确定 ${n.unk}｜没核对 ${d.items.length - n.ok - n.miss - n.unk}`;
       $('al-body').innerHTML = d ? `<table style="width:100%;border-collapse:collapse">${d.items.map((r, i) => ({ r, i })).filter(({ r }) => !f || (f === 'none' ? !R[r.id] : R[r.id]?.res === f)).map(({ r, i }) => `<tr style="border-bottom:1px solid #eee">
-        <td style="padding:4px 6px;white-space:nowrap">${R[r.id] ? lab[R[r.id].res] : ''}</td>
+        <td style="padding:4px 6px;white-space:nowrap">${R[r.id] ? lab[R[r.id].res] : ''}${R[r.id]?.ended ? '<br><span style="color:#888">已下架</span>' : R[r.id]?.endErr ? '<br><span style="color:#c60">下架失败</span>' : ''}${R[r.id]?.relisted ? '<br><span style="color:#06c">已从煤炉出品</span>' : ''}</td>
         <td style="padding:4px 6px;color:#888">${i + 1}</td><td>${r.thumb ? `<img src="${esc(r.thumb)}" style="width:40px;height:40px;object-fit:cover">` : ''}</td>
         <td style="padding:4px 6px"><a href="https://page.auctions.yahoo.co.jp/jp/auction/${r.id}" target="_blank" style="color:#222">${esc(r.title)}</a></td>
         <td style="padding:4px 6px;color:#888">${r.id}</td><td style="padding:4px 6px;text-align:right">${r.price != null ? '¥' + r.price.toLocaleString() : ''}</td></tr>`).join('')}</table>` : '';
@@ -3555,6 +3567,26 @@
     $('al-go').onclick = () => { GM_setValue('mbr_aprog', { all: {}, page: 0, running: true }); run(); };
     if (GM_getValue('mbr_aprog', null)?.running) setTimeout(run, 500);
     $('al-flt').onchange = () => show();
+    $('al-a2m').onclick = () => openA2M();
+    $('al-end').onclick = async () => {
+      const d = GM_getValue(AKEY, null); if (!d) return alert('先抓取清单');
+      const R = GM_getValue('mbr_achk', {});
+      const list = d.items.filter(r => R[r.id]?.res === 'miss' && !R[r.id].ended);
+      if (!list.length) return alert('没有「搜不到」的（或者都已经下架了）');
+      if (!confirm(`下架（出品取消）「搜不到」的 ${list.length} 件：\n\n${list.slice(0, 8).map(r => '・' + r.title.slice(0, 40)).join('\n')}${list.length > 8 ? '\n…' : ''}\n\n有人出价的会跳过。下架后不能恢复。确定？`)) return;
+      if (prompt(`再确认一次：请输入件数「${list.length}」`) !== String(list.length)) return alert('件数不对，已取消');
+      let ok = 0, ng = 0, cf = 0;
+      for (let k = 0; k < list.length && document.getElementById('mbr-alist'); k++) {
+        $('al-st').textContent = `下架中 ${k + 1}/${list.length}（成功 ${ok}，跳过 ${ng}）`;
+        const res = await aucEnd(list[k].id);
+        const R2 = GM_getValue('mbr_achk', {});
+        if (res.ok) { ok++; cf = 0; R2[list[k].id] = { ...R2[list[k].id], ended: Date.now() }; } else { ng++; cf++; R2[list[k].id] = { ...R2[list[k].id], endErr: res.msg }; }
+        GM_setValue('mbr_achk', R2);
+        if (cf >= 3) { alert('连续 3 件下架失败（' + res.msg + '），已停止。截图给 Claude 看看。'); break; }
+        await sleep(rand(5000, 10000));
+      }
+      show(); alert(`下架结束：成功 ${ok}，跳过 ${ng}`);
+    };
     let chkRun = false;
     $('al-stop').onclick = () => { chkRun = false; $('al-st').textContent += '　（做完当前这件就停）'; };
     const searchOne = r => new Promise(res => {
@@ -3600,6 +3632,168 @@
     show();
   }
 
+  // ============ ヤフオク：结束（出品取消）一件。在取消页里点按钮；有人出价就不做 ============
+  async function aucEnd(aid) {
+    const token = Math.random().toString(36).slice(2);
+    GM_setValue('mbr_aend', { aid, token, phase: 'run', ts: Date.now() });
+    const tab = GM_openInTab('https://page.auctions.yahoo.co.jp/jp/show/cancelauction?aID=' + aid, { active: false, insert: true });
+    for (let t = 0; t < 90; t++) {
+      await sleep(1000);
+      const j = GM_getValue('mbr_aend', null);
+      if (j && j.token === token && j.phase !== 'run') { try { tab.close(); } catch (e) {} return { ok: j.phase === 'done', msg: j.msg }; }
+    }
+    try { tab.close(); } catch (e) {}
+    return { ok: false, msg: '超时' };
+  }
+  async function aucCancelWorker() {
+    const j = GM_getValue('mbr_aend', null);
+    const aid = new URLSearchParams(location.search).get('aID');
+    if (!j || j.aid !== aid || j.phase !== 'run' || Date.now() - j.ts > 120e3) return;
+    const fin = (phase, msg) => { const c = GM_getValue('mbr_aend', null); if (c && c.token === j.token) GM_setValue('mbr_aend', { ...c, phase, msg }); };
+    const clickable = re => [...document.querySelectorAll('button,input[type=submit],input[type=button],a')].find(e => re.test((e.value || e.textContent || '').trim()) && e.offsetParent !== null);
+    toast('助手：下架这件…', '#c00');
+    await waitFor(() => document.body && document.body.innerText.length > 200, 20000);
+    await sleep(1500);
+    const txt = () => document.body.innerText;
+    if (/取り消しました|取消しました|出品を取り消し(まし)?た|終了しました/.test(txt())) return fin('done', '本来就已经结束了');
+    if (/入札者|入札があります|入札がある/.test(txt()) && !/入札者はいません|入札はありません/.test(txt())) return fin('fail', '有人出价，跳过（请手动处理）');
+    const b1 = clickable(/^(取り消す|出品を取り消す|取り消しする|確認する|次へ)$/);
+    if (!b1) return fin('fail', '找不到取消按钮');
+    await sleep(rand(800, 1500)); b1.click();
+    const done = await waitFor(() => /取り消しました|取消しました|出品を取り消しました|終了しました/.test(txt()) ? 'ok'
+      : clickable(/^(取り消す|出品を取り消す|取り消しする)$/) && location.href, 20000);
+    if (done !== 'ok') {
+      const b2 = clickable(/^(取り消す|出品を取り消す|取り消しする)$/);
+      if (b2 && b2 !== b1) { await sleep(rand(800, 1500)); b2.click(); }
+      const ok2 = await waitFor(() => /取り消しました|取消しました|出品を取り消しました|終了しました/.test(txt()), 20000);
+      if (!ok2) return fin('fail', '点了取消但没看到成功提示，请手动确认');
+    }
+    fin('done', '已下架');
+    setTimeout(() => window.close(), 1500);
+  }
+
+  // ============ 搜不到的 → 对应煤炉（必须主图一致），你选，再出品到 ヤフオク，成功后下架旧的 ============
+  async function openA2M() {
+    if (document.getElementById('mbr-a2m')) return;
+    const d = GM_getValue(AKEY, null); if (!d) return alert('先抓取清单');
+    const R = GM_getValue('mbr_achk', {});
+    const miss = d.items.filter(r => R[r.id]?.res === 'miss' && !R[r.id].ended && !R[r.id].relisted);
+    if (!miss.length) return alert('没有「搜不到」的商品（先「开始核对」）');
+    const mItems = (GM_getValue('mbr_items', { items: [] }).items || []);
+    if (!mItems.length) return alert('没有煤炉的数据。请先在煤炉面板「全量抓取」一次（之后会保存，不用每次抓）。');
+    const W = document.createElement('div');
+    W.id = 'mbr-a2m';
+    W.style.cssText = 'position:fixed;inset:16px;z-index:2147483647;background:#fff;border-radius:10px;box-shadow:0 4px 30px rgba(0,0,0,.45);display:flex;flex-direction:column;font-size:14px;color:#222';
+    const bt = (bg = '#fff', c = '#222') => `padding:6px 14px;border:1px solid #aaa;border-radius:6px;background:${bg};color:${c};cursor:pointer`;
+    const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    W.innerHTML = `<div style="display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid #ddd;flex-wrap:wrap">
+        <b style="font-size:17px">搜不到的 → 对应煤炉</b>
+        <select id="am-mode" style="padding:5px"><option value="semi">半自动（每件最后你点出品）</option><option value="auto">全自动</option></select>
+        <label><input type="checkbox" id="am-end" checked> 出品成功后下架 ヤフオク 旧的</label>
+        <button id="am-go" style="${bt('#c00', '#fff')}">开始出品已选的</button><button id="am-stop" style="${bt()}">暂停</button>
+        <span id="am-st" style="color:#666"></span><span style="flex:1"></span><button id="am-x" style="${bt()}">关闭</button></div>
+      <div style="padding:6px 12px;background:#f6f6f6;color:#444">只列<b>主图一致</b>的煤炉商品（标题只用来排序；厚度、颜色、OX/海绵不同的不列）。左边是 ヤフオク 搜不到的那件，右边点选对应的煤炉商品，没有对的就选「不对应」。选择会保存。</div>
+      <div style="display:flex;flex:1;min-height:0"><div id="am-body" style="flex:1;overflow:auto;padding:6px 12px">准备中…</div>
+      <pre id="am-log" style="width:360px;margin:0;padding:8px;overflow:auto;background:#fafafa;border-left:1px solid #ddd;font-size:12px;white-space:pre-wrap"></pre></div>`;
+    document.body.appendChild(W);
+    const $ = id => W.querySelector('#' + id);
+    const log = t => { $('am-log').textContent = `${new Date().toLocaleTimeString()} ${t}\n` + $('am-log').textContent; };
+    let stop = false, running = false;
+    $('am-x').onclick = () => { if (running && !confirm('还在出品，关闭会停止。确定？')) return; stop = true; W.remove(); };
+    $('am-stop').onclick = () => { stop = true; log('做完当前这件就停'); };
+    // ヤフオク 主图：清单里没有就读商品页（不带登录）
+    const aThumb = r => r.thumb && /^https?:/.test(r.thumb) ? r.thumb : null;
+    const hashes = GM_getValue(HKEY, {});
+    for (let i = 0; i < miss.length; i++) {
+      if (!document.getElementById('mbr-a2m')) return;
+      const r = miss[i];
+      $('am-body').textContent = `读取 ヤフオク 主图 ${i + 1}/${miss.length}…`;
+      if (!aThumb(r)) {
+        const html = await new Promise(res => GM_xmlhttpRequest({ method: 'GET', anonymous: true, timeout: 20000, url: 'https://page.auctions.yahoo.co.jp/jp/auction/' + r.id, onload: x => res(x.responseText || ''), onerror: () => res(''), ontimeout: () => res('') }));
+        const m = html.match(/<meta[^>]+property="og:image"[^>]+content="([^"]+)"/); if (m) r.thumb = m[1];
+        await sleep(rand(1500, 3000));
+      }
+      if (aThumb(r) && !hashes['a:' + r.id]) { const h = await imgHash(r.thumb); if (h) hashes['a:' + r.id] = h; }
+    }
+    const needM = mItems.filter(r => thumbOf(r) && !hashes[r.id]);
+    for (let i = 0; i < needM.length; i += 8) {
+      if (!document.getElementById('mbr-a2m')) return;
+      $('am-body').textContent = `识别煤炉主图 ${i}/${needM.length}（算过的会记住）…`;
+      const part = needM.slice(i, i + 8), hs = await Promise.all(part.map(r => imgHash(thumbOf(r))));
+      part.forEach((r, k) => { if (hs[k]) hashes[r.id] = hs[k]; });
+    }
+    GM_setValue(HKEY, hashes);
+    { const d2 = GM_getValue(AKEY, d); d2.items = d2.items.map(x => miss.find(y => y.id === x.id) || x); GM_setValue(AKEY, d2); }
+    const hv = k => hashes[k] ? [parseInt(hashes[k].slice(0, 8), 16), parseInt(hashes[k].slice(8), 16)] : null;
+    const mInfo = mItems.map(r => ({ r, h: hv(r.id), bg: bigrams(sigOf(r.title)), col: colorsOf(baseNorm(r.title)) }));
+    const rows = miss.map(a => {
+      const ah = hv('a:' + a.id), abg = bigrams(sigOf(a.title)), acol = colorsOf(baseNorm(a.title));
+      if (!ah) return { a, cands: [], noimg: true };
+      const cands = mInfo.map(m => ({ ...m, d: m.h ? hamming(ah, m.h) : 99, j: jacc(abg, m.bg) }))
+        .filter(m => m.d <= 10 && colorOk(acol, m.col) && thickOk(a.title, m.r.title) && spongeOk(a.title, m.r.title))
+        .sort((x, y) => (x.d - x.j * 10) - (y.d - y.j * 10) || ({ public: 0, stopped: 1, sold: 2 }[x.r.status] - { public: 0, stopped: 1, sold: 2 }[y.r.status])).slice(0, 6);
+      return { a, cands };
+    });
+    const pick = GM_getValue('mbr_a2m_pick', {});
+    const ST = { public: '<span style="color:#090">出品中</span>', stopped: '<span style="color:#c60">停止中</span>', sold: '<span style="color:#888">已售出</span>' };
+    function draw() {
+      const n = rows.filter(x => pick[x.a.id] && pick[x.a.id] !== 'none').length;
+      $('am-st').textContent = `搜不到 ${rows.length} 件｜有候选 ${rows.filter(x => x.cands.length).length}｜已选 ${n}`;
+      $('am-body').innerHTML = rows.map(({ a, cands, noimg }) => `<div style="display:flex;gap:12px;border-bottom:2px solid #ddd;padding:10px 0;align-items:flex-start">
+        <div style="width:230px;flex:none"><img src="${esc(a.thumb || '')}" style="width:200px;height:200px;object-fit:cover;border:3px solid #c00"><br>
+          <b style="color:#c00">ヤフオク 搜不到</b><br><a href="https://page.auctions.yahoo.co.jp/jp/auction/${a.id}" target="_blank">${esc(a.title)}</a></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start">${noimg ? '<div style="color:#c60;padding:20px">读不到 ヤフオク 主图，无法核对图片</div>' : !cands.length ? '<div style="color:#888;padding:20px">煤炉里没有主图一致的</div>' : ''}
+          ${cands.map(c => `<label style="width:170px;cursor:pointer;border:3px solid ${pick[a.id] === c.r.id ? '#06c' : '#eee'};border-radius:6px;padding:4px">
+            <input type="radio" name="p_${a.id}" value="${c.r.id}" ${pick[a.id] === c.r.id ? 'checked' : ''}>
+            <img src="${thumbOf(c.r)}" style="width:160px;height:160px;object-fit:cover;display:block"><span style="font-size:12px">${ST[c.r.status] || ''}・¥${(c.r.price || 0).toLocaleString()}・图差 ${c.d}</span><br>
+            <a href="/item/${c.r.id}" onclick="event.stopPropagation()" target="_blank" style="font-size:12px;color:#222">${esc(c.r.title)}</a></label>`).join('')}
+          ${cands.length ? `<label style="cursor:pointer;padding:10px"><input type="radio" name="p_${a.id}" value="none" ${pick[a.id] === 'none' ? 'checked' : ''}> 不对应</label>` : ''}</div></div>`).join('');
+      $('am-body').querySelectorAll('input[type=radio]').forEach(x => x.onchange = () => { pick[x.name.slice(2)] = x.value; GM_setValue('mbr_a2m_pick', pick); draw(); });
+    }
+    draw();
+    // 链接里的 /item/ 要去煤炉
+    $('am-body').addEventListener('click', e => { const aa = e.target.closest('a[href^="/item/"]'); if (aa) { e.preventDefault(); window.open('https://jp.mercari.com' + aa.getAttribute('href'), '_blank'); } });
+
+    $('am-go').onclick = async () => {
+      if (running) return;
+      const jobs = rows.filter(x => pick[x.a.id] && pick[x.a.id] !== 'none').map(x => ({ a: x.a, mid: pick[x.a.id] }));
+      if (!jobs.length) return alert('还没有选');
+      const auto = $('am-mode').value === 'auto', endOld = $('am-end').checked;
+      if (!confirm(`从煤炉出品到 ヤフオク：${jobs.length} 件（${auto ? '全自动' : '半自动：每件最后你自己点出品'}）。\n${endOld ? '每件出品成功后，下架 ヤフオク 那件搜不到的旧商品（有人出价的跳过）。' : '不下架旧的。'}\n第一次建议只选 1~2 件试。开始？`)) return;
+      const m0 = getM(); if (m0 && (m0.phase === 'run' || m0.phase === 'wait') && m0.ts && Date.now() - m0.ts < 30 * 60e3) return alert('还有多平台出品任务在进行，先在商品页点「停止」');
+      running = true; stop = false; let cf = 0, ok = 0;
+      for (let k = 0; k < jobs.length && !stop && document.getElementById('mbr-a2m'); k++) {
+        const { a, mid } = jobs[k];
+        $('am-st').textContent = `出品中 ${k + 1}/${jobs.length}（成功 ${ok}）`;
+        const token = Math.random().toString(36).slice(2);
+        GM_setValue('mbr_a2m_cur', { id: mid, auto, token, ts: Date.now() });
+        const tab = GM_openInTab('https://jp.mercari.com/item/' + mid, { active: true, insert: true });
+        let res = null; const limit = auto ? 600 : 1800;
+        for (let t = 0; t < limit && !res; t++) {
+          await sleep(1000);
+          const c = GM_getValue('mbr_a2m_cur', null);
+          if (!c || c.token !== token) { res = 'lost'; break; }
+          if (c.runId === 'fail') { res = 'fail'; break; }
+          const m = getM();
+          if (c.runId && m && m.runId === c.runId) { if (m.phase === 'done') res = 'ok'; else if (m.phase === 'stopped') res = 'fail'; }
+          if (!c.runId && t > 90) res = 'fail';
+        }
+        try { tab.close(); } catch (e) {}
+        GM_setValue('mbr_a2m_cur', null);
+        if (res === 'ok') {
+          ok++; cf = 0; log(`✓ ${a.title.slice(0, 30)}：已从煤炉出品到 ヤフオク`);
+          const R2 = GM_getValue('mbr_achk', {}); R2[a.id] = { ...R2[a.id], relisted: Date.now(), from: mid }; GM_setValue('mbr_achk', R2);
+          if (endOld) { const e = await aucEnd(a.id); log(`  旧的 ${a.id}：${e.ok ? '已下架' : '没下架（' + e.msg + '），请手动'}`); if (e.ok) { const R3 = GM_getValue('mbr_achk', {}); R3[a.id] = { ...R3[a.id], ended: Date.now() }; GM_setValue('mbr_achk', R3); } }
+        } else {
+          cf++; log(`✗ ${a.title.slice(0, 30)}：没完成（${res || '超时'}），跳过，不重试；旧的没动`);
+          if (cf >= 3) { log('⚠ 连续 3 件失败，已暂停'); break; }
+        }
+        if (k + 1 < jobs.length && !stop) await sleep(rand(15000, 30000));
+      }
+      running = false; $('am-st').textContent = `结束：成功 ${ok}/${jobs.length}`;
+    };
+  }
+
   // ============ 路由（煤炉是单页应用，路径变化时重新判断） ============
   let lastPath = '';
   const ran = new Set();                 // 同一个标签页里，每个任务只执行一次
@@ -3615,6 +3809,7 @@
       const id = (p.match(/^\/item\/([^/?#]+)\/?$/) || [])[1]; if (id) once('fsrc:' + id, () => multiPlatformUI(id, readSrcFlea));
       return;
     }
+    if (location.hostname === 'page.auctions.yahoo.co.jp' && /^\/jp\/show\/cancelauction/i.test(p)) { once('acancel', aucCancelWorker); return; }
     if (/^(page\.)?auctions\.yahoo\.co\.jp$/.test(location.hostname) && /^\/jp\/auction\//.test(p)) { const id = p.split('/')[3]; if (id) once('asrc:' + id, () => multiPlatformUI(id, readSrcAuc)); return; }
     if (/yahoo\.co\.jp$/.test(location.hostname)) {
       // 状态提示：方便判断脚本有没有加载、任务对不对
