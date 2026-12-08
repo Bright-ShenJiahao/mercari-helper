@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.71
+// @version      5.72
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3471,6 +3471,7 @@
     b.style.cssText = 'position:fixed;right:16px;top:120px;z-index:2147483647;padding:10px 16px;border:none;border-radius:8px;background:#c50;color:#fff;font-size:15px;font-weight:bold;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.3)';
     b.onclick = openAucList;
     document.body.appendChild(b);
+    if (GM_getValue('mbr_aprog', null)?.running) openAucList();
   }
   function parseAucList(doc, base) {
     const out = new Map();
@@ -3512,32 +3513,35 @@
         <td style="padding:4px 6px"><a href="https://page.auctions.yahoo.co.jp/jp/auction/${r.id}" target="_blank" style="color:#222">${esc(r.title)}</a></td>
         <td style="padding:4px 6px;color:#888">${r.id}</td><td style="padding:4px 6px;text-align:right">${r.price != null ? '¥' + r.price.toLocaleString() : ''}</td></tr>`).join('')}</table>` : '';
     };
-    $('al-go').onclick = async () => {
+    // 翻页：在这个标签页里点「次へ」（页面是脚本渲染的，直接下载网页拿不到内容）；整页刷新也能接着抓
+    const run = async () => {
       $('al-go').disabled = true;
-      const all = new Map();
-      let { items, next } = parseAucList(document, location.href), page = 1;
-      items.forEach(r => all.set(r.id, r));
-      $('al-st').textContent = `第 1 页：${items.length} 件`;
-      const seenUrl = new Set([location.href]);
-      while (next && !seenUrl.has(next) && page < 100 && document.getElementById('mbr-alist')) {
-        seenUrl.add(next); page++;
+      const pr = GM_getValue('mbr_aprog', null) || { all: {}, page: 0 };
+      for (let guard = 0; guard < 120 && document.getElementById('mbr-alist'); guard++) {
+        await waitFor(() => /商品ID/.test(document.body.innerText) || document.querySelector('a[href*="/jp/auction/"]'), 15000);
+        await sleep(1500);
+        const { items } = parseAucList(document, location.href);
+        let added = 0; items.forEach(r => { if (!pr.all[r.id]) { pr.all[r.id] = r; added++; } else if (!pr.all[r.id].title && r.title) pr.all[r.id] = r; });
+        pr.page++;
+        GM_setValue('mbr_aprog', { ...pr, running: true });
+        $('al-st').textContent = `第 ${pr.page} 页：新增 ${added} 件，共 ${Object.keys(pr.all).length} 件…`;
+        const nx = [...document.querySelectorAll('a,button,li,span')].filter(e => /^次へ/.test(e.textContent.trim()) && e.offsetParent !== null && !e.disabled && !/disabled/.test(e.className)).pop();
+        if (!nx || (!added && pr.page > 1)) break;
+        const firstId = items[0]?.id, href = location.href;
         await sleep(rand(2000, 4000));
-        try {
-          const html = await fetch(next, { credentials: 'include' }).then(r => r.text());
-          const doc = new DOMParser().parseFromString(html, 'text/html');
-          const res = parseAucList(doc, next);
-          let added = 0; res.items.forEach(r => { if (!all.has(r.id)) { all.set(r.id, r); added++; } });
-          $('al-st').textContent = `第 ${page} 页：新增 ${added} 件，共 ${all.size} 件…`;
-          if (!added) break;
-          next = res.next;
-        } catch (e) { $('al-st').textContent = `第 ${page} 页出错，停在这里：${e.message}`; break; }
+        nx.click();
+        const changed = await waitFor(() => location.href !== href || parseAucList(document, location.href).items[0]?.id !== firstId, 20000);
+        if (!changed) break;
       }
-      const list = [...all.values()].filter(r => r.title);
+      const list = Object.values(pr.all);
       GM_setValue(AKEY, { items: list, at: Date.now() });
+      GM_setValue('mbr_aprog', null);
       show();
-      $('al-st').textContent += `　完成：${page} 页`;
+      $('al-st').textContent += `　完成：${pr.page} 页${list.some(r => !r.title) ? '（有些没读到标题）' : ''}`;
       $('al-go').disabled = false;
     };
+    $('al-go').onclick = () => { GM_setValue('mbr_aprog', { all: {}, page: 0, running: true }); run(); };
+    if (GM_getValue('mbr_aprog', null)?.running) setTimeout(run, 500);
     $('al-csv').onclick = () => {
       const d = GM_getValue(AKEY, null); if (!d) return alert('先抓取');
       const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
