@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.76
+// @version      5.77
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3489,11 +3489,12 @@
     doc.querySelectorAll('a[href*="/jp/auction/"]').forEach(a => {
       const m = a.href.match(/\/jp\/auction\/([a-z]?\d{6,})/i); if (!m) return;
       const id = m[1], t = (a.textContent || a.title || '').replace(/\s+/g, ' ').trim();
-      const o = out.get(id) || { id, title: '', price: null, thumb: '' };
+      let rid = id; { let el = a; for (let k = 0; k < 8 && el; k++, el = el.parentElement) { const mm = (el.innerText || el.textContent || '').match(/商品ID[：:]\s*([a-z]\d{6,})/i); if (mm) { if (mm[1].replace(/^[a-z]/i, '') === id.replace(/^[a-z]/i, '')) rid = mm[1]; break; } } }
+      const o = out.get(rid) || { id: rid, title: '', price: null, thumb: '' };
       if (t.length > o.title.length) o.title = t;
       const img = a.querySelector('img'); if (img && !o.thumb) o.thumb = img.getAttribute('src') || '';
       if (o.price == null) { let el = a; for (let k = 0; k < 6 && el; k++, el = el.parentElement) { const pm = (el.textContent || '').match(/([\d,]{3,})\s*円/); if (pm) { o.price = +pm[1].replace(/,/g, ''); break; } } }
-      out.set(id, o);
+      out.set(rid, o);
     });
     if (!out.size) (doc.body?.innerText || '').split('\n').forEach(l => { const m = l.match(/商品ID[：:]\s*([a-z]?\d{6,})/i); if (m && !out.has(m[1])) out.set(m[1], { id: m[1], title: '', price: null, thumb: '' }); });
     const next = [...doc.querySelectorAll('a')].find(a => /^(次へ|次の\d*件|次のページ|>)$/.test(a.textContent.trim()) || /次へ/.test(a.textContent.trim()));
@@ -3537,7 +3538,7 @@
       if (d) $('al-st').textContent = `共 ${d.items.length} 件｜搜得到 ${n.ok}｜搜不到 ${n.miss}｜不确定 ${n.unk}｜没核对 ${d.items.length - n.ok - n.miss - n.unk}`;
       $('al-body').innerHTML = d ? `<table style="width:100%;border-collapse:collapse">${d.items.map((r, i) => ({ r, i })).filter(({ r }) => !f || (f === 'none' ? !R[r.id] : f === 'mu' ? ['miss', 'unk'].includes(R[r.id]?.res) : R[r.id]?.res === f)).map(({ r, i }) => `<tr style="border-bottom:1px solid #eee">
         <td><input type="checkbox" class="al-ck" data-id="${r.id}" ${aSel.has(r.id) ? 'checked' : ''} ${R[r.id]?.ended ? 'disabled' : ''}></td>
-        <td style="padding:4px 6px;white-space:nowrap">${R[r.id]?.res ? lab[R[r.id].res] : ''}${R[r.id]?.ended ? '<br><span style="color:#888">已下架</span>' : R[r.id]?.endErr ? '<br><span style="color:#c60">下架失败</span>' : ''}${R[r.id]?.relisted ? '<br><span style="color:#06c">已从煤炉出品</span>' : ''}</td>
+        <td style="padding:4px 6px;white-space:nowrap">${R[r.id]?.res ? lab[R[r.id].res] : ''}${R[r.id]?.ended ? '<br><span style="color:#888">已下架</span>' : R[r.id]?.endErr ? '<br><span style="color:#c60">下架失败：' + R[r.id].endErr + '</span>' : ''}${R[r.id]?.relisted ? '<br><span style="color:#06c">已从煤炉出品</span>' : ''}</td>
         <td style="padding:4px 6px;color:#888">${i + 1}</td><td>${r.thumb ? `<img src="${esc(r.thumb)}" style="width:40px;height:40px;object-fit:cover">` : ''}</td>
         <td style="padding:4px 6px"><a href="https://page.auctions.yahoo.co.jp/jp/auction/${r.id}" target="_blank" style="color:#222">${esc(r.title)}</a></td>
         <td style="padding:4px 6px;color:#888">${r.id}</td><td style="padding:4px 6px;text-align:right">${r.price != null ? '¥' + r.price.toLocaleString() : ''}</td></tr>`).join('')}</table>` : '';
@@ -3563,6 +3564,7 @@
         if (!changed) break;
       }
       const list = Object.values(pr.all);
+      { const R = GM_getValue('mbr_achk', {}); let ch = 0; list.forEach(r => { const n = r.id.replace(/^[a-z]/i, ''); if (n !== r.id && R[n] && !R[r.id]) { R[r.id] = R[n]; delete R[n]; ch++; } }); if (ch) GM_setValue('mbr_achk', R); }
       GM_setValue(AKEY, { items: list, at: Date.now() });
       GM_setValue('mbr_aprog', null);
       show();
@@ -3663,14 +3665,13 @@
   async function aucEnd(aid) {
     const token = Math.random().toString(36).slice(2);
     GM_setValue('mbr_aend', { aid, token, phase: 'run', ts: Date.now() });
-    const tab = GM_openInTab('https://page.auctions.yahoo.co.jp/jp/show/cancelauction?aID=' + aid, { active: false, insert: true });
+    const tab = GM_openInTab('https://page.auctions.yahoo.co.jp/jp/show/cancelauction?aID=' + aid, { active: true, insert: true });
     for (let t = 0; t < 90; t++) {
       await sleep(1000);
       const j = GM_getValue('mbr_aend', null);
-      if (j && j.token === token && j.phase !== 'run') { try { tab.close(); } catch (e) {} return { ok: j.phase === 'done', msg: j.msg }; }
+      if (j && j.token === token && j.phase !== 'run') { if (j.phase === 'done') { try { tab.close(); } catch (e) {} } return { ok: j.phase === 'done', msg: j.msg }; }
     }
-    try { tab.close(); } catch (e) {}
-    return { ok: false, msg: '超时' };
+    return { ok: false, msg: '超时（取消页面留着没关，请截图）' };
   }
   async function aucCancelWorker() {
     const j = GM_getValue('mbr_aend', null);
