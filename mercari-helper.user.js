@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.75
+// @version      5.76
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3513,7 +3513,10 @@
         <span style="border-left:1px solid #ccc;height:24px"></span>
         核对搜索：第 <input id="al-from" type="number" value="1" style="width:60px"> ~ <input id="al-to" type="number" value="50" style="width:60px"> 件
         <button id="al-chk" style="${bt('#c50', '#fff')}">开始核对</button><button id="al-stop" style="${bt()}">暂停</button>
-        <select id="al-flt" style="padding:5px"><option value="">全部</option><option value="miss">只看搜不到</option><option value="ok">只看搜得到</option><option value="unk">只看不确定</option><option value="none">只看没核对</option></select>
+        <select id="al-flt" style="padding:5px"><option value="">全部</option><option value="mu">只看搜不到+不确定</option><option value="miss">只看搜不到</option><option value="ok">只看搜得到</option><option value="unk">只看不确定</option><option value="none">只看没核对</option></select>
+        <span style="border-left:1px solid #ccc;height:24px"></span>
+        <button id="al-ckall" style="${bt()}">全选当前显示的</button><button id="al-cknone" style="${bt()}">全不选</button>
+        <button id="al-endsel" style="${bt('#c00', '#fff')}">下架已勾选的</button><b id="al-cknum" style="color:#c00"></b>
         <button id="al-a2m" style="${bt('#7a3', '#fff')}">搜不到的 → 对应煤炉</button>
         <button id="al-end" style="${bt('#c00', '#fff')}">搜不到的 一口气下架</button>
         <span id="al-st" style="color:#666"></span><span style="flex:1"></span><button id="al-x" style="${bt()}">关闭</button></div>
@@ -3523,6 +3526,7 @@
     document.body.appendChild(W);
     const $ = id => W.querySelector('#' + id);
     $('al-x').onclick = () => W.remove();
+    const aSel = new Set();
     const show = () => {
       const d = GM_getValue(AKEY, null);
       $('al-st').textContent = d ? `共 ${d.items.length} 件（${new Date(d.at).toLocaleString()} 抓取）` : '还没有抓取';
@@ -3531,8 +3535,9 @@
       const f = $('al-flt').value;
       const n = { ok: 0, miss: 0, unk: 0 }; if (d) d.items.forEach(r => { const x = R[r.id]?.res; if (x) n[x]++; });
       if (d) $('al-st').textContent = `共 ${d.items.length} 件｜搜得到 ${n.ok}｜搜不到 ${n.miss}｜不确定 ${n.unk}｜没核对 ${d.items.length - n.ok - n.miss - n.unk}`;
-      $('al-body').innerHTML = d ? `<table style="width:100%;border-collapse:collapse">${d.items.map((r, i) => ({ r, i })).filter(({ r }) => !f || (f === 'none' ? !R[r.id] : R[r.id]?.res === f)).map(({ r, i }) => `<tr style="border-bottom:1px solid #eee">
-        <td style="padding:4px 6px;white-space:nowrap">${R[r.id] ? lab[R[r.id].res] : ''}${R[r.id]?.ended ? '<br><span style="color:#888">已下架</span>' : R[r.id]?.endErr ? '<br><span style="color:#c60">下架失败</span>' : ''}${R[r.id]?.relisted ? '<br><span style="color:#06c">已从煤炉出品</span>' : ''}</td>
+      $('al-body').innerHTML = d ? `<table style="width:100%;border-collapse:collapse">${d.items.map((r, i) => ({ r, i })).filter(({ r }) => !f || (f === 'none' ? !R[r.id] : f === 'mu' ? ['miss', 'unk'].includes(R[r.id]?.res) : R[r.id]?.res === f)).map(({ r, i }) => `<tr style="border-bottom:1px solid #eee">
+        <td><input type="checkbox" class="al-ck" data-id="${r.id}" ${aSel.has(r.id) ? 'checked' : ''} ${R[r.id]?.ended ? 'disabled' : ''}></td>
+        <td style="padding:4px 6px;white-space:nowrap">${R[r.id]?.res ? lab[R[r.id].res] : ''}${R[r.id]?.ended ? '<br><span style="color:#888">已下架</span>' : R[r.id]?.endErr ? '<br><span style="color:#c60">下架失败</span>' : ''}${R[r.id]?.relisted ? '<br><span style="color:#06c">已从煤炉出品</span>' : ''}</td>
         <td style="padding:4px 6px;color:#888">${i + 1}</td><td>${r.thumb ? `<img src="${esc(r.thumb)}" style="width:40px;height:40px;object-fit:cover">` : ''}</td>
         <td style="padding:4px 6px"><a href="https://page.auctions.yahoo.co.jp/jp/auction/${r.id}" target="_blank" style="color:#222">${esc(r.title)}</a></td>
         <td style="padding:4px 6px;color:#888">${r.id}</td><td style="padding:4px 6px;text-align:right">${r.price != null ? '¥' + r.price.toLocaleString() : ''}</td></tr>`).join('')}</table>` : '';
@@ -3567,6 +3572,28 @@
     $('al-go').onclick = () => { GM_setValue('mbr_aprog', { all: {}, page: 0, running: true }); run(); };
     if (GM_getValue('mbr_aprog', null)?.running) setTimeout(run, 500);
     $('al-flt').onchange = () => show();
+    const cknum = () => { $('al-cknum').textContent = aSel.size ? `已选 ${aSel.size}` : ''; };
+    $('al-body').addEventListener('change', e => { const c = e.target.closest('.al-ck'); if (!c) return; c.checked ? aSel.add(c.dataset.id) : aSel.delete(c.dataset.id); cknum(); });
+    $('al-ckall').onclick = () => { $('al-body').querySelectorAll('.al-ck:not(:disabled)').forEach(c => aSel.add(c.dataset.id)); show(); cknum(); };
+    $('al-cknone').onclick = () => { aSel.clear(); show(); cknum(); };
+    $('al-endsel').onclick = async () => {
+      const d = GM_getValue(AKEY, null); if (!d) return;
+      const list = d.items.filter(r => aSel.has(r.id) && !GM_getValue('mbr_achk', {})[r.id]?.ended);
+      if (!list.length) return alert('还没有勾选');
+      if (!confirm(`下架（出品取消）已勾选的 ${list.length} 件：\n\n${list.slice(0, 8).map(r => '・' + r.title.slice(0, 40)).join('\n')}${list.length > 8 ? '\n…' : ''}\n\n有人出价的会跳过。下架后不能恢复。确定？`)) return;
+      if (prompt(`再确认一次：请输入件数「${list.length}」`) !== String(list.length)) return alert('件数不对，已取消');
+      let ok = 0, ng = 0, cf = 0;
+      for (let k = 0; k < list.length && document.getElementById('mbr-alist'); k++) {
+        $('al-st').textContent = `下架中 ${k + 1}/${list.length}（成功 ${ok}，跳过 ${ng}）`;
+        const res = await aucEnd(list[k].id);
+        const R2 = GM_getValue('mbr_achk', {});
+        if (res.ok) { ok++; cf = 0; aSel.delete(list[k].id); R2[list[k].id] = { ...(R2[list[k].id] || {}), ended: Date.now() }; } else { ng++; cf++; R2[list[k].id] = { ...(R2[list[k].id] || {}), endErr: res.msg }; }
+        GM_setValue('mbr_achk', R2);
+        if (cf >= 3) { alert('连续 3 件下架失败（' + res.msg + '），已停止。截图给 Claude 看看。'); break; }
+        await sleep(rand(5000, 10000));
+      }
+      show(); cknum(); alert(`下架结束：成功 ${ok}，跳过 ${ng}`);
+    };
     $('al-a2m').onclick = () => openA2M();
     $('al-end').onclick = async () => {
       const d = GM_getValue(AKEY, null); if (!d) return alert('先抓取清单');
