@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.72
+// @version      5.73
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -23,6 +23,7 @@
 // @connect      auctions.c.yimg.jp
 // @connect      yimg.jp
 // @connect      paypayfleamarket.yahoo.co.jp
+// @connect      auctions.yahoo.co.jp
 // @grant        window.close
 // @run-at       document-idle
 // ==/UserScript==
@@ -3499,8 +3500,13 @@
         <b style="font-size:17px">ヤフオク 出品中清单</b>
         <button id="al-go" style="${bt('#06c', '#fff')}">从这一页开始抓取</button>
         <button id="al-csv" style="${bt()}">导出 CSV</button>
+        <span style="border-left:1px solid #ccc;height:24px"></span>
+        核对搜索：第 <input id="al-from" type="number" value="1" style="width:60px"> ~ <input id="al-to" type="number" value="50" style="width:60px"> 件
+        <button id="al-chk" style="${bt('#c50', '#fff')}">开始核对</button><button id="al-stop" style="${bt()}">暂停</button>
+        <select id="al-flt" style="padding:5px"><option value="">全部</option><option value="miss">只看搜不到</option><option value="ok">只看搜得到</option><option value="unk">只看不确定</option><option value="none">只看没核对</option></select>
         <span id="al-st" style="color:#666"></span><span style="flex:1"></span><button id="al-x" style="${bt()}">关闭</button></div>
-      <div style="padding:6px 12px;background:#f6f6f6;color:#444">用法：先打开 My オク 的「<b>出品中</b>」列表第 1 页，再点「从这一页开始抓取」。会自动翻到最后一页（每页隔 2~4 秒），只读不改。</div>
+      <div style="padding:6px 12px;background:#f6f6f6;color:#444;line-height:1.7">① 先打开 My オク 的「<b>出品中</b>」列表第 1 页，点「从这一页开始抓取」（自动翻页，只读）。<br>
+        ② 核对搜索：用每件的标题去<b>公开搜索</b>（不带登录信息），看结果里有没有这件。每件隔 20~40 秒，只查不改；出现验证码、访问限制或连续 3 次出错会自动停。结果会保存，可以分几次做。<b>这个标签页请保持在前台</b>，放后台 Chrome 会把它拖得很慢。</div>
       <div id="al-body" style="flex:1;overflow:auto;padding:6px 12px"></div>`;
     document.body.appendChild(W);
     const $ = id => W.querySelector('#' + id);
@@ -3508,7 +3514,13 @@
     const show = () => {
       const d = GM_getValue(AKEY, null);
       $('al-st').textContent = d ? `共 ${d.items.length} 件（${new Date(d.at).toLocaleString()} 抓取）` : '还没有抓取';
-      $('al-body').innerHTML = d ? `<table style="width:100%;border-collapse:collapse">${d.items.map((r, i) => `<tr style="border-bottom:1px solid #eee">
+      const R = GM_getValue('mbr_achk', {});
+      const lab = { ok: '<span style="color:#090">搜得到</span>', miss: '<b style="color:#c00">搜不到</b>', unk: '<span style="color:#c90">不确定</span>' };
+      const f = $('al-flt').value;
+      const n = { ok: 0, miss: 0, unk: 0 }; if (d) d.items.forEach(r => { const x = R[r.id]?.res; if (x) n[x]++; });
+      if (d) $('al-st').textContent = `共 ${d.items.length} 件｜搜得到 ${n.ok}｜搜不到 ${n.miss}｜不确定 ${n.unk}｜没核对 ${d.items.length - n.ok - n.miss - n.unk}`;
+      $('al-body').innerHTML = d ? `<table style="width:100%;border-collapse:collapse">${d.items.map((r, i) => ({ r, i })).filter(({ r }) => !f || (f === 'none' ? !R[r.id] : R[r.id]?.res === f)).map(({ r, i }) => `<tr style="border-bottom:1px solid #eee">
+        <td style="padding:4px 6px;white-space:nowrap">${R[r.id] ? lab[R[r.id].res] : ''}</td>
         <td style="padding:4px 6px;color:#888">${i + 1}</td><td>${r.thumb ? `<img src="${esc(r.thumb)}" style="width:40px;height:40px;object-fit:cover">` : ''}</td>
         <td style="padding:4px 6px"><a href="https://page.auctions.yahoo.co.jp/jp/auction/${r.id}" target="_blank" style="color:#222">${esc(r.title)}</a></td>
         <td style="padding:4px 6px;color:#888">${r.id}</td><td style="padding:4px 6px;text-align:right">${r.price != null ? '¥' + r.price.toLocaleString() : ''}</td></tr>`).join('')}</table>` : '';
@@ -3542,10 +3554,47 @@
     };
     $('al-go').onclick = () => { GM_setValue('mbr_aprog', { all: {}, page: 0, running: true }); run(); };
     if (GM_getValue('mbr_aprog', null)?.running) setTimeout(run, 500);
+    $('al-flt').onchange = () => show();
+    let chkRun = false;
+    $('al-stop').onclick = () => { chkRun = false; $('al-st').textContent += '　（做完当前这件就停）'; };
+    const searchOne = r => new Promise(res => {
+      const q = r.title.replace(/[【】\[\]（）()「」『』!！?？★☆◆◇■□●○※/／|｜]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+      GM_xmlhttpRequest({ method: 'GET', anonymous: true, timeout: 30000,
+        url: 'https://auctions.yahoo.co.jp/search/search?p=' + encodeURIComponent(q) + '&va=' + encodeURIComponent(q) + '&exflg=1&b=1&n=100',
+        onload: x => {
+          const h = x.responseText || '';
+          if (x.status !== 200 || /captcha|アクセスが集中|ただいまアクセス|不正なアクセス|ロボット/i.test(h.slice(0, 20000)) && !/\/jp\/auction\//.test(h)) return res({ res: 'unk', block: true, msg: 'HTTP ' + x.status });
+          if (h.includes(r.id)) return res({ res: 'ok' });
+          if (/\/jp\/auction\/[a-z]?\d{6,}/i.test(h) || /該当する商品はありません|一致する商品はありません|見つかりませんでした/.test(h)) return res({ res: 'miss' });
+          res({ res: 'unk', msg: '搜索结果页读不懂' });
+        },
+        onerror: () => res({ res: 'unk', msg: '网络错误' }), ontimeout: () => res({ res: 'unk', msg: '超时' }) });
+    });
+    $('al-chk').onclick = async () => {
+      const d = GM_getValue(AKEY, null); if (!d) return alert('先抓取清单');
+      if (chkRun) return;
+      const from = Math.max(1, +$('al-from').value || 1), to = Math.min(d.items.length, +$('al-to').value || d.items.length);
+      const list = d.items.slice(from - 1, to).filter(r => r.title && !GM_getValue('mbr_achk', {})[r.id]);
+      if (!list.length) return alert('这个范围都核对过了（或者没有标题）');
+      if (!confirm(`核对第 ${from}~${to} 件中还没核对的 ${list.length} 件，每件隔 20~40 秒，大约 ${Math.round(list.length * 30 / 60)} 分钟。\n只查不改，搜索不带登录信息。开始？`)) return;
+      chkRun = true; let cf = 0;
+      for (let k = 0; k < list.length && chkRun && document.getElementById('mbr-alist'); k++) {
+        const r = list[k];
+        const x = await searchOne(r);
+        const R = GM_getValue('mbr_achk', {}); R[r.id] = { res: x.res, t: Date.now() }; GM_setValue('mbr_achk', R);
+        show();
+        $('al-st').textContent += `　核对中 ${k + 1}/${list.length}`;
+        if (x.block) { alert('出现访问限制 / 验证码，已停止。过几个小时再继续。'); break; }
+        cf = x.res === 'unk' ? cf + 1 : 0;
+        if (cf >= 3) { alert('连续 3 次读不到搜索结果（' + (x.msg || '') + '），已停止。截图给 Claude 看看。'); break; }
+        if (k + 1 < list.length) await sleep(rand(20000, 40000));
+      }
+      chkRun = false; show();
+    };
     $('al-csv').onclick = () => {
       const d = GM_getValue(AKEY, null); if (!d) return alert('先抓取');
       const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-      const csv = '﻿' + ['标题,价格,ID,链接'].concat(d.items.map(r => [r.title, r.price, r.id, 'https://page.auctions.yahoo.co.jp/jp/auction/' + r.id].map(q).join(','))).join('\n');
+      const csv = '﻿' + ['核对结果,标题,价格,ID,链接'].concat(d.items.map(r => [({ ok: '搜得到', miss: '搜不到', unk: '不确定' })[GM_getValue('mbr_achk', {})[r.id]?.res] || '', r.title, r.price, r.id, 'https://page.auctions.yahoo.co.jp/jp/auction/' + r.id].map(q).join(','))).join('\n');
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'yahuoku_selling.csv'; a.click();
     };
     show();
