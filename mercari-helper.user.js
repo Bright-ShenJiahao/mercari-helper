@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.83
+// @version      5.84
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3556,8 +3556,8 @@
       const lab = { ok: '<span style="color:#090">搜得到</span>', miss: '<b style="color:#c00">搜不到</b>', unk: '<span style="color:#c90">不确定</span>' };
       const f = $('al-flt').value;
       const n = { ok: 0, miss: 0, unk: 0 }; if (d) d.items.forEach(r => { const x = R[r.id]?.res; if (x) n[x]++; });
-      if (d) $('al-st').textContent = `共 ${d.items.length} 件｜24 小时内结束 ${d.items.filter(aSoon).length}（不核对、不下架）｜搜得到 ${n.ok}｜搜不到 ${n.miss}｜不确定 ${n.unk}｜没核对 ${d.items.length - n.ok - n.miss - n.unk}`;
-      $('al-body').innerHTML = d ? `<table style="width:100%;border-collapse:collapse">${d.items.map((r, i) => ({ r, i })).filter(({ r }) => !f || (f === 'none' ? !R[r.id] : f === 'mu' ? ['miss', 'unk'].includes(R[r.id]?.res) : R[r.id]?.res === f)).map(({ r, i }) => `<tr style="border-bottom:1px solid #eee">
+      if (d) $('al-st').textContent = `出品中 ${d.items.filter(r => !R[r.id]?.ended && !R[r.id]?.alreadyEnded && !/^\s*(取り消し|取消)/.test(r.title)).length} 件（已下架的在「下架记录」）｜24 小时内结束 ${d.items.filter(aSoon).length}（不核对、不下架）｜搜得到 ${n.ok}｜搜不到 ${n.miss}｜不确定 ${n.unk}｜没核对 ${d.items.length - n.ok - n.miss - n.unk}`;
+      $('al-body').innerHTML = d ? `<table style="width:100%;border-collapse:collapse">${d.items.map((r, i) => ({ r, i })).filter(({ r }) => !R[r.id]?.ended && !R[r.id]?.alreadyEnded && !/^\s*(取り消し|取消)/.test(r.title)).filter(({ r }) => !f || (f === 'none' ? !R[r.id] : f === 'mu' ? ['miss', 'unk'].includes(R[r.id]?.res) : R[r.id]?.res === f)).map(({ r, i }) => `<tr style="border-bottom:1px solid #eee">
         <td><input type="checkbox" class="al-ck" data-id="${r.id}" ${aSel.has(r.id) ? 'checked' : ''} ${R[r.id]?.ended || aSoon(r) ? 'disabled' : ''}></td>
         <td style="padding:4px 6px;white-space:nowrap">${R[r.id]?.res ? lab[R[r.id].res] : ''}${R[r.id]?.ended ? '<br><span style="color:#888">已下架</span>' : R[r.id]?.endErr ? '<br><span style="color:#c60">下架失败：' + R[r.id].endErr + '</span>' : ''}${R[r.id]?.relisted ? '<br><span style="color:#06c">已从煤炉出品</span>' : ''}</td>
         <td style="padding:4px 6px;color:#888">${i + 1}</td><td>${r.thumb ? `<img src="${esc(r.thumb)}" style="width:40px;height:40px;object-fit:cover">` : ''}</td>
@@ -3585,7 +3585,7 @@
         const changed = await waitFor(() => location.href !== href || parseAucList(document, location.href).items[0]?.id !== firstId, 20000);
         if (!changed) break;
       }
-      const list = Object.values(pr.all);
+      const list = Object.values(pr.all).filter(r => !/^\s*(取り消し|取消|終了)/.test(r.title)).map(r => ({ ...r, title: r.title }));
       { const R = GM_getValue('mbr_achk', {}); let ch = 0; list.forEach(r => { const n = r.id.replace(/^[a-z]/i, ''); if (n !== r.id && R[n] && !R[r.id]) { R[r.id] = R[n]; delete R[n]; ch++; } }); if (ch) GM_setValue('mbr_achk', R); }
       GM_setValue(AKEY, { items: list, at: Date.now() });
       GM_setValue('mbr_aprog', null);
@@ -3607,7 +3607,7 @@
         prog('下架', k + 1, list.length, `　成功 ${ok}｜已结束 ${skip}｜失败 ${ng}`);
         const R2 = GM_getValue('mbr_achk', {});
         if (await isEnded(id)) {   // 已经结束了（自动结束 / 之前下架过）：不用动，跳过
-          skip++; R2[id] = { ...(R2[id] || {}), alreadyEnded: Date.now() }; GM_setValue('mbr_achk', R2); continue;
+          skip++; R2[id] = { ...(R2[id] || {}), alreadyEnded: Date.now(), endErr: undefined }; GM_setValue('mbr_achk', R2); continue;
         }
         const res = await aucEnd(id);
         const R3 = GM_getValue('mbr_achk', {});
