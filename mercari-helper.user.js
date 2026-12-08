@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.74
+// @version      5.75
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3518,7 +3518,7 @@
         <button id="al-end" style="${bt('#c00', '#fff')}">搜不到的 一口气下架</button>
         <span id="al-st" style="color:#666"></span><span style="flex:1"></span><button id="al-x" style="${bt()}">关闭</button></div>
       <div style="padding:6px 12px;background:#f6f6f6;color:#444;line-height:1.7">① 先打开 My オク 的「<b>出品中</b>」列表第 1 页，点「从这一页开始抓取」（自动翻页，只读）。<br>
-        ② 核对搜索：用每件的标题去<b>公开搜索</b>（不带登录信息），看结果里有没有这件。每件隔 20~40 秒，只查不改；出现验证码、访问限制或连续 3 次出错会自动停。结果会保存，可以分几次做。<b>这个标签页请保持在前台</b>，放后台 Chrome 会把它拖得很慢。</div>
+        ② 核对搜索：用每件的标题去<b>公开搜索</b>（不带登录信息），看结果里有没有这件。每件隔 5~15 秒，只查不改；出现验证码、访问限制或连续 3 次出错会自动停。结果会保存，可以分几次做。<b>这个标签页请保持在前台</b>，放后台 Chrome 会把它拖得很慢。</div>
       <div id="al-body" style="flex:1;overflow:auto;padding:6px 12px"></div>`;
     document.body.appendChild(W);
     const $ = id => W.querySelector('#' + id);
@@ -3608,7 +3608,7 @@
       const from = Math.max(1, +$('al-from').value || 1), to = Math.min(d.items.length, +$('al-to').value || d.items.length);
       const list = d.items.slice(from - 1, to).filter(r => r.title && !GM_getValue('mbr_achk', {})[r.id]);
       if (!list.length) return alert('这个范围都核对过了（或者没有标题）');
-      if (!confirm(`核对第 ${from}~${to} 件中还没核对的 ${list.length} 件，每件隔 20~40 秒，大约 ${Math.round(list.length * 30 / 60)} 分钟。\n只查不改，搜索不带登录信息。开始？`)) return;
+      if (!confirm(`核对第 ${from}~${to} 件中还没核对的 ${list.length} 件，每件隔 5~15 秒，大约 ${Math.round(list.length * 10 / 60)} 分钟。\n只查不改，搜索不带登录信息。开始？`)) return;
       chkRun = true; let cf = 0;
       for (let k = 0; k < list.length && chkRun && document.getElementById('mbr-alist'); k++) {
         const r = list[k];
@@ -3619,7 +3619,7 @@
         if (x.block) { alert('出现访问限制 / 验证码，已停止。过几个小时再继续。'); break; }
         cf = x.res === 'unk' ? cf + 1 : 0;
         if (cf >= 3) { alert('连续 3 次读不到搜索结果（' + (x.msg || '') + '），已停止。截图给 Claude 看看。'); break; }
-        if (k + 1 < list.length) await sleep(rand(20000, 40000));
+        if (k + 1 < list.length) await sleep(rand(5000, 15000));
       }
       chkRun = false; show();
     };
