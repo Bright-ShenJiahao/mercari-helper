@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.86
+// @version      5.87
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3482,7 +3482,7 @@
     b.style.cssText = 'position:fixed;right:16px;top:120px;z-index:2147483647;padding:10px 16px;border:none;border-radius:8px;background:#c50;color:#fff;font-size:15px;font-weight:bold;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.3)';
     b.onclick = openAucList;
     document.body.appendChild(b);
-    { const pr0 = GM_getValue('mbr_aprog', null); if (pr0?.running && pr0.page === +(new URLSearchParams(location.search).get('page') || 1) && Date.now() - pr0.ts < 10 * 60e3) openAucList(); }
+    { const pr0 = GM_getValue('mbr_aprog2', null); if (pr0?.running && pr0.page === +(new URLSearchParams(location.search).get('page') || 1) && Date.now() - pr0.ts < 10 * 60e3) openAucList(); }
   }
   function parseAucList(doc, base) {
     const out = new Map();
@@ -3568,21 +3568,21 @@
     // 只有「网址的页码 = 进度里要读的页码」的那个标签页会接着做，别的标签页不会抢着写
     const pageNo = () => +(new URLSearchParams(location.search).get('page') || 1);
     const run = async () => {
-      let pr = GM_getValue('mbr_aprog', null);
+      let pr = GM_getValue('mbr_aprog2', null);
       if (!pr || !pr.running || pr.page !== pageNo() || Date.now() - pr.ts > 10 * 60e3) return;
       $('al-go').disabled = true;
       await waitFor(() => /商品ID/.test(document.body.innerText), 20000);
       await sleep(1500);
       const tm = document.body.innerText.match(/\/\s*([\d,]+)件/); const total = tm ? +tm[1].replace(/,/g, '') : (pr.total || 0);
       const { items } = parseAucList(document, location.href);
-      pr = GM_getValue('mbr_aprog', null); if (!pr || pr.token === undefined) return;
+      pr = GM_getValue('mbr_aprog2', null); if (!pr || pr.token === undefined) return;
       items.forEach(r => { pr.all[r.id] = r; });
       const pages = Math.max(1, Math.ceil(total / 50));
       const n = Object.keys(pr.all).length;
       prog('抓取清单', n, total, `　第 ${pr.page} / ${pages} 页`);
       $('al-st').textContent = `第 ${pr.page} / ${pages} 页：本页 ${items.length} 件，共 ${n} 件…`;
       if (pr.page < pages && items.length) {
-        GM_setValue('mbr_aprog', { ...pr, total, page: pr.page + 1, ts: Date.now() });
+        GM_setValue('mbr_aprog2', { ...pr, total, page: pr.page + 1, ts: Date.now() });
         await sleep(rand(2000, 4000));
         const u = new URL(location.href); u.searchParams.set('page', pr.page + 1); location.href = u.href;
         return;
@@ -3590,17 +3590,17 @@
       const list = Object.values(pr.all).filter(r => !/^\s*(取り消し|取消|終了)/.test(r.title));
       { const R = GM_getValue('mbr_achk', {}); let ch = 0; list.forEach(r => { const nn = r.id.replace(/^[a-z]/i, ''); if (nn !== r.id && R[nn] && !R[r.id]) { R[r.id] = R[nn]; delete R[nn]; ch++; } }); if (ch) GM_setValue('mbr_achk', R); }
       GM_setValue(AKEY, { items: list, at: Date.now() });
-      GM_setValue('mbr_aprog', null);
+      GM_setValue('mbr_aprog2', null);
       show();
       prog('抓取完成', list.length, total);
       $('al-st').textContent += `　完成：${pr.page} 页，${list.length} 件${total && Math.abs(list.length - total) > 5 ? `（和页面上的 ${total} 件对不上，请截图给 Claude）` : ''}`;
       $('al-go').disabled = false;
     };
     $('al-go').onclick = () => {
-      if (pageNo() !== 1) { GM_setValue('mbr_aprog', { all: {}, page: 1, running: true, token: Math.random(), ts: Date.now() }); const u = new URL(location.href); u.searchParams.delete('page'); location.href = u.href; return; }
-      GM_setValue('mbr_aprog', { all: {}, page: 1, running: true, token: Math.random(), ts: Date.now() }); run();
+      if (pageNo() !== 1) { GM_setValue('mbr_aprog2', { all: {}, page: 1, running: true, token: Math.random(), ts: Date.now() }); const u = new URL(location.href); u.searchParams.delete('page'); location.href = u.href; return; }
+      GM_setValue('mbr_aprog2', { all: {}, page: 1, running: true, token: Math.random(), ts: Date.now() }); run();
     };
-    { const pr0 = GM_getValue('mbr_aprog', null); if (pr0?.running && pr0.page === pageNo() && Date.now() - pr0.ts < 10 * 60e3) setTimeout(run, 500); }
+    { const pr0 = GM_getValue('mbr_aprog2', null); if (pr0?.running && pr0.page === pageNo() && Date.now() - pr0.ts < 10 * 60e3) setTimeout(run, 500); }
     const runEnd = async list => {
       let A = Math.max(2, +$('al-eg1').value || 5), B = Math.max(A, +$('al-eg2').value || A); GM_setValue('mbr_aegap', { a: A, b: B });
       let ok = 0, skip = 0, ng = 0, cf = 0;
