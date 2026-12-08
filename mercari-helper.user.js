@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.87
+// @version      5.88
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -23,6 +23,7 @@
 // @connect      static.mercdn.net
 // @connect      auctions.c.yimg.jp
 // @connect      yimg.jp
+// @connect      auc-pctr.c.yimg.jp
 // @connect      paypayfleamarket.yahoo.co.jp
 // @connect      auctions.yahoo.co.jp
 // @connect      page.auctions.yahoo.co.jp
@@ -3494,6 +3495,7 @@
       { const li = a.closest('li'); const t = (li?.innerText || '').replace(/\s+/g, ' ');
         if (/商品ID/.test(t)) {
           const pm = t.match(/([\d,]+)円/); if (pm) o.price = +pm[1].replace(/,/g, '');
+          if (!o.thumb) { const im = li.querySelector('img[src*="yimg"]'); if (im) o.thumb = im.currentSrc || im.src; }
           // 残り時間：「10時間」「3日」「15分」「1日 2時間」，紧挨在「商品ID」前面
           const tm = t.match(/((?:\d+日\s*)?(?:\d+時間\s*)?(?:\d+分\s*)?)\s*商品ID/);
           if (tm && tm[1].trim()) { const g = tm[1]; const d = +(g.match(/(\d+)日/) || [0, 0])[1], h = +(g.match(/(\d+)時間/) || [0, 0])[1], mi = +(g.match(/(\d+)分/) || [0, 0])[1];
@@ -3517,7 +3519,7 @@
     const bt = (bg = '#fff', c = '#222') => `padding:6px 14px;border:1px solid #aaa;border-radius:6px;background:${bg};color:${c};cursor:pointer`;
     const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
     W.innerHTML = `<div style="display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid #ddd;flex-wrap:wrap">
-        <b style="font-size:17px">ヤフオク 出品中清单</b>
+        <b style="font-size:17px">ヤフオク 出品中清单<span style="color:#999;font-weight:normal;font-size:13px">${typeof GM_info !== 'undefined' ? ' v' + GM_info.script.version : ''}</span></b>
         <button id="al-go" style="${bt('#06c', '#fff')}">从这一页开始抓取</button>
         <button id="al-csv" style="${bt()}">导出 CSV</button>
         <span style="border-left:1px solid #ccc;height:24px"></span>
