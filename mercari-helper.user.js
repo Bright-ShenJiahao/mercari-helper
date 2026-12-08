@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.78
+// @version      5.79
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3666,10 +3666,15 @@
     const token = Math.random().toString(36).slice(2);
     GM_setValue('mbr_aend', { aid, token, phase: 'run', ts: Date.now() });
     const tab = GM_openInTab('https://page.auctions.yahoo.co.jp/jp/show/cancelauction?aID=' + aid, { active: true, insert: true });
+    const ended = () => new Promise(res => GM_xmlhttpRequest({ method: 'GET', timeout: 20000, url: 'https://page.auctions.yahoo.co.jp/jp/auction/' + aid,
+      onload: x => res(/このオークションは終了しています|オークションは終了しました/.test(x.responseText || '')), onerror: () => res(false), ontimeout: () => res(false) }));
     for (let t = 0; t < 90; t++) {
       await sleep(1000);
       const j = GM_getValue('mbr_aend', null);
-      if (j && j.token === token && j.phase !== 'run') { if (j.phase === 'done') { try { tab.close(); } catch (e) {} } return { ok: j.phase === 'done', msg: j.msg }; }
+      if (!j || j.token !== token) continue;
+      // 点了「取り消す」后页面会跳到商品页，取消页的脚本来不及回报，所以去商品页确认「終了」
+      if (j.phase === 'clicked' && t % 3 === 2) { if (await ended()) { try { tab.close(); } catch (e) {} return { ok: true, msg: '已下架' }; } if (Date.now() - j.ct > 30000) return { ok: false, msg: '点了取り消す但没确认结束，请看那个页面' }; continue; }
+      if (j.phase !== 'run' && j.phase !== 'clicked') { if (j.phase === 'done') { try { tab.close(); } catch (e) {} } return { ok: j.phase === 'done', msg: j.msg }; }
     }
     return { ok: false, msg: '超时（取消页面留着没关，请截图）' };
   }
@@ -3688,7 +3693,9 @@
     if (document.querySelector('input[name*="bidder" i], select[name*="bidder" i]') || /入札者を(削除|取り消)/.test(txt())) return fin('fail', '有人出价，跳过（请手动处理）');
     const b1 = clickable(/^(取り消す|出品を取り消す|取り消しする|確認する|次へ)$/);
     if (!b1) return fin('fail', '找不到取消按钮');
-    await sleep(rand(800, 1500)); b1.click();
+    await sleep(rand(800, 1500));
+    { const c = GM_getValue('mbr_aend', null); if (c && c.token === j.token) GM_setValue('mbr_aend', { ...c, phase: 'clicked', ct: Date.now() }); }
+    b1.click();
     const done = await waitFor(() => /取り消しました|取消しました|出品を取り消しました|終了しました/.test(txt()) ? 'ok'
       : clickable(/^(取り消す|出品を取り消す|取り消しする)$/) && location.href, 20000);
     if (done !== 'ok') {
