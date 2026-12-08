@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.82
+// @version      5.83
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3532,12 +3532,22 @@
         <button id="al-a2m" style="${bt('#7a3', '#fff')}">搜不到的 → 对应煤炉</button>
         <button id="al-end" style="${bt('#c00', '#fff')}">搜不到的 一口气下架</button>
         <span id="al-st" style="color:#666"></span><span style="flex:1"></span><button id="al-x" style="${bt()}">关闭</button></div>
+      <div id="al-pbox" style="display:none;padding:8px 12px;background:#fffbe6;border-bottom:1px solid #eee">
+        <div style="display:flex;align-items:center;gap:10px"><b id="al-plab" style="white-space:nowrap"></b>
+        <div style="flex:1;height:18px;background:#eee;border-radius:9px;overflow:hidden"><div id="al-pbar" style="height:100%;width:0;background:#06c;transition:width .3s"></div></div>
+        <b id="al-pnum" style="white-space:nowrap"></b></div></div>
       <div style="padding:6px 12px;background:#f6f6f6;color:#444;line-height:1.7">① 先打开 My オク 的「<b>出品中</b>」列表第 1 页，点「从这一页开始抓取」（自动翻页，只读）。<br>
         ② 核对搜索：用每件的标题去<b>公开搜索</b>（不带登录信息），看结果里有没有这件。每件隔 5~15 秒，只查不改；出现验证码、访问限制或连续 3 次出错会自动停。结果会保存，可以分几次做。<b>这个标签页请保持在前台</b>，放后台 Chrome 会把它拖得很慢。</div>
       <div id="al-body" style="flex:1;overflow:auto;padding:6px 12px"></div>`;
     document.body.appendChild(W);
     const $ = id => W.querySelector('#' + id);
     $('al-x').onclick = () => W.remove();
+    const prog = (label, cur, total, extra = '') => { const pb = W.querySelector('#al-pbox'); if (!pb) return;
+      if (label == null) { pb.style.display = 'none'; return; }
+      pb.style.display = ''; W.querySelector('#al-plab').textContent = label;
+      const pct = total ? Math.min(100, Math.round(cur / total * 100)) : 0;
+      W.querySelector('#al-pbar').style.width = pct + '%';
+      W.querySelector('#al-pnum').textContent = `${cur} / ${total || '?'}（${pct}%）${extra}`; };
     const aSel = new Set();
     const show = () => {
       const d = GM_getValue(AKEY, null);
@@ -3566,6 +3576,7 @@
         pr.page++;
         GM_setValue('mbr_aprog', { ...pr, running: true });
         $('al-st').textContent = `第 ${pr.page} 页：新增 ${added} 件，共 ${Object.keys(pr.all).length} 件…`;
+        { const tm = document.body.innerText.match(/\/\s*([\d,]+)件/); const tot = tm ? +tm[1].replace(/,/g, '') : 0; prog('抓取清单', Object.keys(pr.all).length, tot, `　第 ${pr.page} 页`); }
         const nx = [...document.querySelectorAll('a,button,li,span')].filter(e => /^次へ/.test(e.textContent.trim()) && e.offsetParent !== null && !e.disabled && !/disabled/.test(e.className)).pop();
         if (!nx || (!added && pr.page > 1)) break;
         const firstId = items[0]?.id, href = location.href;
@@ -3579,6 +3590,7 @@
       GM_setValue(AKEY, { items: list, at: Date.now() });
       GM_setValue('mbr_aprog', null);
       show();
+      prog('抓取完成', list.length, list.length);
       $('al-st').textContent += `　完成：${pr.page} 页${list.some(r => !r.title) ? '（有些没读到标题）' : ''}`;
       $('al-go').disabled = false;
     };
@@ -3592,6 +3604,7 @@
       for (let k = 0; k < list.length && document.getElementById('mbr-alist'); k++) {
         const id = list[k].id;
         $('al-st').textContent = `下架中 ${k + 1}/${list.length}（成功 ${ok}，已结束跳过 ${skip}，失败跳过 ${ng}）`;
+        prog('下架', k + 1, list.length, `　成功 ${ok}｜已结束 ${skip}｜失败 ${ng}`);
         const R2 = GM_getValue('mbr_achk', {});
         if (await isEnded(id)) {   // 已经结束了（自动结束 / 之前下架过）：不用动，跳过
           skip++; R2[id] = { ...(R2[id] || {}), alreadyEnded: Date.now() }; GM_setValue('mbr_achk', R2); continue;
@@ -3604,6 +3617,7 @@
         if (cf >= 5) { alert('连续 5 件下架失败（' + res.msg + '），可能是登录掉了或网络问题，已停止。'); break; }
         if (k + 1 < list.length) await sleep(rand(A * 1000, B * 1000));
       }
+      prog('下架结束', list.length, list.length, `　成功 ${ok}｜已结束 ${skip}｜失败 ${ng}`);
       show(); cknum(); alert(`下架结束：成功 ${ok}｜本来就结束了 ${skip}｜失败跳过 ${ng}\n详情看「下架记录」`);
     };
     $('al-flt').onchange = () => show();
@@ -3685,12 +3699,13 @@
         const R = GM_getValue('mbr_achk', {}); R[r.id] = { res: x.res, t: Date.now() }; GM_setValue('mbr_achk', R);
         show();
         $('al-st').textContent += `　核对中 ${k + 1}/${list.length}`;
+        prog('核对搜索', k + 1, list.length, `　约剩 ${Math.round((list.length - k - 1) * 10 / 60)} 分钟`);
         if (x.block) { alert('出现访问限制 / 验证码，已停止。过几个小时再继续。'); break; }
         cf = x.res === 'unk' ? cf + 1 : 0;
         if (cf >= 3) { alert('连续 3 次读不到搜索结果（' + (x.msg || '') + '），已停止。截图给 Claude 看看。'); break; }
         if (k + 1 < list.length) await sleep(rand(5000, 15000));
       }
-      chkRun = false; show();
+      chkRun = false; show(); prog('核对结束', list.length, list.length);
     };
     $('al-csv').onclick = () => {
       const d = GM_getValue(AKEY, null); if (!d) return alert('先抓取');
