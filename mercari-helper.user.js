@@ -4,11 +4,13 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.69
+// @version      5.70
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
 // @match        https://auctions.yahoo.co.jp/sell/*
+// @match        https://auctions.yahoo.co.jp/my/*
+// @match        https://auctions.yahoo.co.jp/openuser/*
 // @match        https://paypayfleamarket.yahoo.co.jp/*
 // @match        https://auctions.yahoo.co.jp/jp/auction/*
 // @match        https://page.auctions.yahoo.co.jp/jp/auction/*
@@ -3460,6 +3462,90 @@
     if (q) { setQ(null); if (q.i < q.ids.length) log(`上次的「${q.label}」做到 ${q.i}/${q.ids.length} 就关掉了，已清除，请重新勾选`); showQ(); }
   }
 
+  // ============ ヤフオク：抓取自己出品中的清单（第 1 步，只读） ============
+  const AKEY = 'mbr_aitems';   // { items:[{id,title,price,thumb}], at }
+  function aucListButton() {
+    if (document.getElementById('mbr-abtn')) return;
+    const b = document.createElement('button');
+    b.id = 'mbr-abtn'; b.textContent = 'ヤフオク 出品中清单';
+    b.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483646;padding:10px 16px;border:none;border-radius:8px;background:#c50;color:#fff;font-size:15px;font-weight:bold;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.3)';
+    b.onclick = openAucList;
+    document.body.appendChild(b);
+  }
+  function parseAucList(doc, base) {
+    const out = new Map();
+    doc.querySelectorAll('a[href*="/jp/auction/"]').forEach(a => {
+      const m = a.href.match(/\/jp\/auction\/([a-z]?\d{6,})/i); if (!m) return;
+      const id = m[1], t = (a.textContent || a.title || '').replace(/\s+/g, ' ').trim();
+      const o = out.get(id) || { id, title: '', price: null, thumb: '' };
+      if (t.length > o.title.length) o.title = t;
+      const img = a.querySelector('img'); if (img && !o.thumb) o.thumb = img.getAttribute('src') || '';
+      if (o.price == null) { let el = a; for (let k = 0; k < 6 && el; k++, el = el.parentElement) { const pm = (el.textContent || '').match(/([\d,]{3,})\s*円/); if (pm) { o.price = +pm[1].replace(/,/g, ''); break; } } }
+      out.set(id, o);
+    });
+    const next = [...doc.querySelectorAll('a')].find(a => /^(次へ|次の\d*件|次のページ|>)$/.test(a.textContent.trim()) || /次へ/.test(a.textContent.trim()));
+    return { items: [...out.values()], next: next ? new URL(next.getAttribute('href'), base).href : null };
+  }
+  function openAucList() {
+    if (document.getElementById('mbr-alist')) return;
+    const W = document.createElement('div');
+    W.id = 'mbr-alist';
+    W.style.cssText = 'position:fixed;inset:24px;z-index:2147483647;background:#fff;border-radius:10px;box-shadow:0 4px 30px rgba(0,0,0,.45);display:flex;flex-direction:column;font-size:14px;color:#222';
+    const bt = (bg = '#fff', c = '#222') => `padding:6px 14px;border:1px solid #aaa;border-radius:6px;background:${bg};color:${c};cursor:pointer`;
+    const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    W.innerHTML = `<div style="display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid #ddd;flex-wrap:wrap">
+        <b style="font-size:17px">ヤフオク 出品中清单</b>
+        <button id="al-go" style="${bt('#06c', '#fff')}">从这一页开始抓取</button>
+        <button id="al-csv" style="${bt()}">导出 CSV</button>
+        <span id="al-st" style="color:#666"></span><span style="flex:1"></span><button id="al-x" style="${bt()}">关闭</button></div>
+      <div style="padding:6px 12px;background:#f6f6f6;color:#444">用法：先打开 My オク 的「<b>出品中</b>」列表第 1 页，再点「从这一页开始抓取」。会自动翻到最后一页（每页隔 2~4 秒），只读不改。</div>
+      <div id="al-body" style="flex:1;overflow:auto;padding:6px 12px"></div>`;
+    document.body.appendChild(W);
+    const $ = id => W.querySelector('#' + id);
+    $('al-x').onclick = () => W.remove();
+    const show = () => {
+      const d = GM_getValue(AKEY, null);
+      $('al-st').textContent = d ? `共 ${d.items.length} 件（${new Date(d.at).toLocaleString()} 抓取）` : '还没有抓取';
+      $('al-body').innerHTML = d ? `<table style="width:100%;border-collapse:collapse">${d.items.map((r, i) => `<tr style="border-bottom:1px solid #eee">
+        <td style="padding:4px 6px;color:#888">${i + 1}</td><td>${r.thumb ? `<img src="${esc(r.thumb)}" style="width:40px;height:40px;object-fit:cover">` : ''}</td>
+        <td style="padding:4px 6px"><a href="https://page.auctions.yahoo.co.jp/jp/auction/${r.id}" target="_blank" style="color:#222">${esc(r.title)}</a></td>
+        <td style="padding:4px 6px;color:#888">${r.id}</td><td style="padding:4px 6px;text-align:right">${r.price != null ? '¥' + r.price.toLocaleString() : ''}</td></tr>`).join('')}</table>` : '';
+    };
+    $('al-go').onclick = async () => {
+      $('al-go').disabled = true;
+      const all = new Map();
+      let { items, next } = parseAucList(document, location.href), page = 1;
+      items.forEach(r => all.set(r.id, r));
+      $('al-st').textContent = `第 1 页：${items.length} 件`;
+      const seenUrl = new Set([location.href]);
+      while (next && !seenUrl.has(next) && page < 100 && document.getElementById('mbr-alist')) {
+        seenUrl.add(next); page++;
+        await sleep(rand(2000, 4000));
+        try {
+          const html = await fetch(next, { credentials: 'include' }).then(r => r.text());
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          const res = parseAucList(doc, next);
+          let added = 0; res.items.forEach(r => { if (!all.has(r.id)) { all.set(r.id, r); added++; } });
+          $('al-st').textContent = `第 ${page} 页：新增 ${added} 件，共 ${all.size} 件…`;
+          if (!added) break;
+          next = res.next;
+        } catch (e) { $('al-st').textContent = `第 ${page} 页出错，停在这里：${e.message}`; break; }
+      }
+      const list = [...all.values()].filter(r => r.title);
+      GM_setValue(AKEY, { items: list, at: Date.now() });
+      show();
+      $('al-st').textContent += `　完成：${page} 页`;
+      $('al-go').disabled = false;
+    };
+    $('al-csv').onclick = () => {
+      const d = GM_getValue(AKEY, null); if (!d) return alert('先抓取');
+      const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+      const csv = '﻿' + ['标题,价格,ID,链接'].concat(d.items.map(r => [r.title, r.price, r.id, 'https://page.auctions.yahoo.co.jp/jp/auction/' + r.id].map(q).join(','))).join('\n');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'yahuoku_selling.csv'; a.click();
+    };
+    show();
+  }
+
   // ============ 路由（煤炉是单页应用，路径变化时重新判断） ============
   let lastPath = '';
   const ran = new Set();                 // 同一个标签页里，每个任务只执行一次
@@ -3484,7 +3570,7 @@
       toast(`助手 ${ver} 已加载｜${m ? `任务 ${m.i + 1}/${m.tasks?.length} ${t ? PLAT[t.plat].name : '?'}｜状态 ${m.phase}｜${m.ts ? Math.round((Date.now() - m.ts) / 1000) + ' 秒前派发' : '没有派发时间'}｜派发者 ${m.firedBy || '?'}${m.dupFire ? `｜拦下重复派发 ${m.dupFire} 次(${m.dupBy})` : ''}${m.dupPage ? `｜关掉重复页面 ${m.dupPage} 个` : ''}` : '没有任务'}`, '#777');
     }
     if (location.hostname === 'paypayfleamarket-sec.yahoo.co.jp') { if (/^\/item\/add/.test(p)) once('flea', fleaPage); return; }
-    if (location.hostname === 'auctions.yahoo.co.jp') { once('auc:' + p, aucPage); return; }
+    if (location.hostname === 'auctions.yahoo.co.jp') { if (/^\/(my|openuser)\//.test(p)) { aucListButton(); return; } once('auc:' + p, aucPage); return; }
     addPanelButton();   // 任何页面都显示
     if (/^\/item\//.test(p)) once('item:' + idFromPath(), itemPage);
     else if (/^\/sell\/create/.test(p)) once('sell', sellPage);
