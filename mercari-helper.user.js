@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.92
+// @version      5.93
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -1479,6 +1479,15 @@
     setSelA('select[name="shipschedule"]', { '1': '1', '2': '7', '4': '2' }[(src.days || '1')[0]] || '1');
     // 4. 标题、价格
     await touchSet(titleEl(), t.title);
+    // 販売形式：一定要「定額」（フリマ方式）。被切成「オークション」时，价格栏会变成「開始価格」，填不进去就卡住
+    {
+      const fixed = [...document.querySelectorAll('input[type=radio]')].find(r => /buynow|fixed|flea/i.test(r.value + r.id + r.name) && /salesmode|selling|format|sale/i.test(r.name + r.id))
+        || [...document.querySelectorAll('label')].map(l => l.querySelector('input[type=radio]') || document.getElementById(l.htmlFor)).find((r, i, arr) => r && /定額|フリマ/.test(r.closest('label')?.textContent || document.querySelector(`label[for="${r.id}"]`)?.textContent || ''));
+      if (fixed && !fixed.checked) { fixed.click(); await sleep(1200); }
+      if (!document.getElementById('auc_BidOrBuyPrice_buynow') && document.querySelector('input[name="StartPrice"]')) {
+        return banner('<b style="color:#c00">販売形式变成了「オークション」</b>（要填開始価格）。请在页面上方把販売形式改成「<b>定額</b>」，脚本会继续；或者点「跳过这件」。');
+      }
+    }
     if (t.price && priceEl()) await touchSet(priceEl(), t.price);
 
     // 配送方法：按弹窗里选的勾上（其他已勾的保留）
