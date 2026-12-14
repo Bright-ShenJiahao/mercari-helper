@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.96
+// @version      5.97
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -266,11 +266,34 @@
     ship_delivery_yupack: 'ゆうパック（750〜）',
   };
   const FLEA_SHIPS = { JAPAN_POST: 'おてがる配送（日本郵便）', YAMATO: 'おてがる配送（ヤマト運輸）' };
-  function mapCategory(crumbs, title) {
+  // 学过的类别对应：{ 来源类别: { f: {path:[...]}, a: {id, name} } }。非乒乓球的商品，第一次你手动选，之后自动用
+  const CATMAP = 'mbr_catmap';
+  const catKeyOf = (src, crumbs) => src?.catKey || (crumbs && crumbs.length ? 'M:' + crumbs.join(' > ') : '');
+  // 对话框下拉框里：学过的所有类别都能选（这件的来源类别学过的排最前）
+  function learnedOpts(pl, cat) {
+    const mp = GM_getValue(CATMAP, {}), seen = new Set(), out = [];
+    const add = (v, label) => { if (!seen.has(v)) { seen.add(v); out.push([v, label]); } };
+    if (pl === 'f' && cat.fPath) add('LP:' + cat.fPath.join('>'), '★这个类别学过：' + cat.fPath.join(' > '));
+    if (pl === 'a' && cat.aLearn) add('LA:' + cat.aLearn.id + '|' + (cat.aLearn.name || ''), '★这个类别学过：' + (cat.aLearn.name || cat.aLearn.id));
+    Object.values(mp).forEach(v => {
+      if (pl === 'f' && v.f) add('LP:' + v.f.path.join('>'), '学过：' + v.f.path.join(' > '));
+      if (pl === 'a' && v.a) add('LA:' + v.a.id + '|' + (v.a.name || ''), '学过：' + (v.a.name || v.a.id));
+    });
+    return out;
+  }
+  function mapCategory(crumbs, title, src) {
     const leaf = crumbs[crumbs.length - 1] || '';
     const inTT = crumbs.includes('卓球');
     let flea = 'その他卓球用品';
-    if (!inTT) return { leaf, inTT, flea: '', ship: 'ship_delivery_yupacket', auc: '' };   // 不是乒乓球：类别不自动选，你手动选
+    if (!inTT && !(src?.fleaPath || []).includes('卓球') && !/卓球/.test(src?.aucPath || '')) {
+      // 不是乒乓球：用学过的；来源本身就是 フリマ / オク 的，同平台直接用原类别
+      const key = catKeyOf(src, crumbs), L = (key && GM_getValue(CATMAP, {})[key]) || {};
+      const fPath = src?.from === 'f' && src.fleaPath?.length ? src.fleaPath : L.f?.path || null;
+      const aLearn = src?.from === 'a' && src.aucCatId ? { id: src.aucCatId, name: src.aucPath } : L.a || null;
+      const lastName = (key.split(' > ').pop() || '');
+      return { leaf, inTT, key, fPath, aLearn, vague: /その他/.test(lastName),
+        flea: fPath ? 'LP:' + fPath.join('>') : '', ship: 'ship_delivery_yupacket', auc: aLearn ? 'LA:' + aLearn.id + '|' + (aLearn.name || '') : '' };
+    }
     if (/ラバー/.test(leaf)) flea = 'ラバー';
     else if (/ラケット/.test(leaf)) flea = 'ラケット';
     else if (/ボール/.test(leaf)) flea = 'ボール';
@@ -465,6 +488,7 @@
     return { from: 'f', id: it.id, raw: it.title, price: it.price, desc: it.description || '',
       images: (it.images || []).map(x => x.url).filter(Boolean),
       crumbs: inTT ? ['スポーツ', '卓球', toMercariTT(cats[cats.length - 1])] : [],
+      catKey: 'F:' + cats.join(' > '), fleaPath: cats,
       fleaLeaf: inTT ? cats[cats.length - 1] : '',
       cond: condToMercari(it.condition?.text || ''), payer: '送料込み(出品者負担)',
       method: it.deliveryMethod?.id === 'YAMATO' ? 'らくらくメルカリ便' : 'ゆうゆうメルカリ便',
@@ -484,6 +508,7 @@
     return { from: 'a', id: it.auctionId, raw: it.title, price: it.bidorbuy || it.price, desc,
       images: (it.img || []).map(x => x.image).filter(Boolean),
       crumbs: ti >= 0 ? ['スポーツ', '卓球', toMercariTT(leaf)] : [],
+      catKey: 'A:' + path.join(' > '), aucPath: path.join(' > '),
       aucCatId: (it.category?.path || []).slice(-1)[0]?.id || '', aucShip: SHIP_ID[m0] || '',
       cond: condToMercari(it.conditionName || ''), payer: it.chargeForShipping === 'buyer' ? '着払い(購入者負担)' : '送料込み(出品者負担)',
       method: /^JP_/.test(m0) ? 'ゆうゆうメルカリ便' : m0 ? 'らくらくメルカリ便' : 'ゆうゆうメルカリ便',
@@ -709,7 +734,7 @@
       if (!src) return toast('读不到这件商品的信息', '#c00');
       const m0 = getM();
       if (m0 && (m0.phase === 'run' || m0.phase === 'wait') && m0.ts && Date.now() - m0.ts < 30 * 60e3) return toast('还有出品任务在进行，等它结束（或点「停止」）再试', '#c00');
-      const cat = mapCategory(src.crumbs, src.raw);
+      const cat = mapCategory(src.crumbs, src.raw, src);
       const task = { plat: k, title: src.raw, price: src.price, cat: k === 'f' ? cat.flea : k === 'a' ? cat.auc : undefined,
         fship: 'JAPAN_POST', ship: 'ship_delivery_yupacket', mship: k === 'm' ? 'ゆうゆうメルカリ便' : undefined, auto, manual: !auto };
       const runId = Date.now().toString(36);
@@ -724,7 +749,7 @@
       const src = readFn();
       if (!src) return toast('读不到这件商品的信息', '#c00');
       const { raw, crumbs, price } = src;
-      const cat = mapCategory(crumbs, raw);
+      const cat = mapCategory(crumbs, raw, src);
       const last = GM_getValue(memKey, null);
       const m = raw.normalize('NFKC').match(/^(.*?)[\s　]*([A-Za-z]+)(\d+)\s*$/);   // 全角 Ｒ３ 也算
       let base = raw, prefix = 'Z', start = 1;
@@ -752,7 +777,7 @@
             <label>起始编号<br><input id="mm-st" type="number" min="0" style="${inp};width:80px"></label>
             <button id="mm-gen" style="${inp};background:#06c;color:#fff;border:none;cursor:pointer">按编号生成全部标题</button>
           </div>
-          <div style="font-size:13px;color:#666;margin-top:4px">编号在所选平台之间连续；前缀留空 = 不加编号。煤炉类别：${crumbs.join(' > ') || '（没读到）'} → Yahoo 类别：${cat.flea ? '卓球 > ' + cat.flea : '<b style="color:#c00">不是乒乓球，Yahoo 的类别不自动选，出品时你手动选（自动退回半自动）</b>'}</div>
+          <div style="font-size:13px;color:#666;margin-top:4px">编号在所选平台之间连续；前缀留空 = 不加编号。煤炉类别：${crumbs.join(' > ') || '（没读到）'} → Yahoo 类别：${cat.inTT ? '卓球 > ' + cat.flea : (cat.fPath || cat.aLearn) ? '用学过的' + (cat.vague ? '（「その他」类，保险起见半自动）' : '') : '<b style="color:#c00">这个类别还没学过：出品页上你手动选一次（这次半自动），以后自动</b>'}</div>
           <div style="margin-top:8px;font-size:14px">上货间隔：<input id="mm-gmin" type="number" min="5" style="${inp};width:70px"> ～ <input id="mm-gmax" type="number" min="5" style="${inp};width:70px"> 秒
             <span style="color:#888;font-size:13px">（在范围内随机；两个一样 = 固定间隔。用于自动出品的件与件之间）</span></div>
           <div id="mm-plats" style="margin-top:12px"></div>
@@ -822,10 +847,10 @@
             ${p.on && k === 'm' ? `<div style="margin-top:6px;display:flex;gap:16px;flex-wrap:wrap">
                 <span style="background:#ffe3c2;padding:2px 6px;border-radius:4px;font-weight:bold">配送：${sel('ms', k, M_SHIPS.slice(0, 2).map(x => [x, x]), p.mship)}</span></div>` : ''}
             ${p.on && k === 'f' ? `<div style="margin-top:6px;display:flex;gap:16px;flex-wrap:wrap">
-                <span>类别：スポーツ > 卓球 > ${sel('fc', k, [['', '★非乒乓球（手动选类别）']].concat(FLEA_CATS.map(c => [c, c])), p.cat)}</span>
+                <span>类别：${sel('fc', k, learnedOpts('f', cat).concat([['', '★手动选类别（选一次会记住）']], FLEA_CATS.map(c => [c, '卓球 > ' + c])), p.cat)}</span>
                 <span style="background:#ffe3c2;padding:2px 6px;border-radius:4px;font-weight:bold">配送：${sel('fs', k, Object.entries(FLEA_SHIPS), p.fship)}</span>${autoBox('f')}</div>` : ''}
             ${p.on && k === 'a' ? `<div style="margin-top:6px;display:flex;gap:16px;flex-wrap:wrap">
-                <span>类别：${sel('ac', k, [['', '★非乒乓球（手动选类别）']].concat(Object.keys(AUC_CATS).map(c => [c, AUC_CATS[c]])), p.cat)}</span>
+                <span>类别：${sel('ac', k, learnedOpts('a', cat).concat([['', '★手动选类别（选一次会记住）']], Object.keys(AUC_CATS).map(c => [c, AUC_CATS[c]])), p.cat)}</span>
                 <span style="background:#ffe3c2;padding:2px 6px;border-radius:4px;font-weight:bold">配送：${sel('as', k, Object.entries(AUC_SHIPS), p.ship)}</span>
                 <span style="color:#888;font-size:13px">结束日期自动选最晚的一天</span>${autoBox('a')}</div>` : ''}
             ${rows}</div>`;
@@ -1181,6 +1206,17 @@
     const descEl = () => document.querySelector('textarea');
     const photoCount = () => [...document.querySelectorAll('img')].filter(i => /blob:|data:image|\/item|upload|image\.paypayfleamarket|auctions\.c\.yimg|static\.mercdn/.test(i.src) && i.naturalWidth > 40).length;
 
+    // 学类别：你点「確認する」时记下类别编号（乒乓球的不学）
+    if (!m.dry && m.cat?.key && !m.cat.inTT && !window.__mbrLearnA) {
+      window.__mbrLearnA = true;
+      document.addEventListener('click', e => {
+        if (!e.target.closest('#submit_form_btn')) return;
+        const id = catVal(); if (!id || id === '0') return;
+        const box = document.getElementById('acMdCateChange')?.closest('dd,td,div');
+        const name = (box?.innerText || '').replace(/変更|カテゴリを?変更する?/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        const mp = GM_getValue(CATMAP, {}); mp[m.cat.key] = { ...(mp[m.cat.key] || {}), a: { id, name: name || id, at: Date.now() } }; GM_setValue(CATMAP, mp);
+      }, true);
+    }
     // ---- 自己填表（不靠插件）----
     const src = m.src;
     const sayF = x => toast(x, '#f60');
@@ -1222,8 +1258,10 @@
     if (t.price) await touchSet(priceEl(), t.price);
 
     // 自动选类别：スポーツ > 卓球 > 子类别
-    const fcat = t.cat ?? m.cat?.flea ?? '';
-    if (!fcat) t.auto = false;   // 非乒乓球：类别要你手动选，不自动出品
+    let fcat = t.cat ?? m.cat?.flea ?? '';
+    const isL = fcat.startsWith('LP:');
+    // 没选类别（新的品种）→ 这次手动选；学过的但「その他」类 → 也让你确认
+    if (!fcat || (isL && m.cat?.vague && !m.cat?.inTT)) t.auto = false;   // 没学过 / 「その他」类：你来确认
     // ラケット 下面还要再选一层：标题里有「ペン」就选ペンホルダー，否则シェークハンド（跟ヤフオク同一个规则）
     const fsub = fcat === 'ラケット' ? (t.fsub || null) ?? (/ペン/.test(t.title) ? 'ペンホルダー' : 'シェークハンド')
       // バッグ、ケース 下面也分一层：按标题里的字判断
@@ -1231,8 +1269,9 @@
       : fcat === 'ウエア' ? (/パンツ|ショーツ|短パン/.test(t.title) ? 'パンツ' : /ソックス|靴下/.test(t.title) ? 'ソックス' : /ジャージ|ウォームアップ|ジャケット|パーカー/.test(t.title) ? 'ウォームアップウエア' : 'シャツ')
       : fcat === 'バッグ、ケース' ? (/シューズ/.test(t.title) ? 'シューズケース' : /ボール/.test(t.title) ? 'ボールケース' : /ラケット/.test(t.title) ? 'ラケットケース' : 'その他バッグ、ケース')
       : '';
-    const fleaf = fsub || fcat;
-    const target = 'スポーツ > 卓球 > ' + fcat + (fsub ? ' > ' + fsub : '');
+    const fpath = isL ? fcat.slice(3).split('>') : ['スポーツ', '卓球', fcat, fsub].filter(Boolean);
+    const fleaf = fpath[fpath.length - 1];
+    const target = fpath.join(' > ');
     // 选好后，类别栏会完整显示「スポーツ > 卓球 > ラバー」
     // 页面显示的是「スポーツ > 卓球 >ラバー」（最后一个 > 后没空格），所以比较时去掉所有空格
     const catIsSet = () => !!fcat && [...document.querySelectorAll('div,p,span,a,button')].some(e =>
@@ -1283,7 +1322,7 @@
           await waitFor(() => visLi('スポーツ') || visBtn('カテゴリ一覧'), 15000);
         }
         if (!visLi('スポーツ') && visBtn('カテゴリ一覧')) { visBtn('カテゴリ一覧').click(); await waitFor(() => visLi('スポーツ'), 8000); }
-        for (const name of ['スポーツ', '卓球', fcat, fsub].filter(Boolean)) {
+        for (const name of fpath) {
           const li = await waitFor(() => visLi(name), 15000);
           if (!li) throw new Error('没找到类别 ' + name);
           li.click();
@@ -1318,9 +1357,22 @@
 
     let tip = m.dry
       ? `<b>试运行</b>（Yahoo!フリマ）：标题「${t.title}」价格 ${t.price}。检查完<b>不要出品</b>，点「跳过这件」继续。`
-      : `<b>Yahoo!フリマ</b> ${m.i + 1}/${m.tasks.length}：标题、价格已填${catOk ? '，类别已选「卓球 > ' + fcat + (fsub ? ' > ' + fsub : '') + '」' + (fshipOk ? '，<b style="color:#c00">配送「' + FLEA_SHIPS[fship] + '」请核对</b>' : '') : (fcat ? '，<b style="color:#c00">类别没选上，请手动选（' + target + '）</b>' : '，<b style="color:#c00">不是乒乓球，请自己选类别</b>')}。
+      : `<b>Yahoo!フリマ</b> ${m.i + 1}/${m.tasks.length}：标题、价格已填${catOk ? '，类别已选「' + target + '」' + (fshipOk ? '，<b style="color:#c00">配送「' + FLEA_SHIPS[fship] + '」请核对</b>' : '') : (fcat ? '，<b style="color:#c00">类别没选上，请手动选（' + target + '）</b>' : '，<b style="color:#c00">请自己选类别（选好点出品后会记住，下次同类自动选）</b>')}。
          ${btnOn() ? '请检查一下，没问题就点页面最下面的「<b>出品する</b>」。'
                    : `<b style="color:#c00">出品按钮还是灰的</b>${emp.length ? '，看起来没填：' + emp.join('、') : ''}。可以点「再试一次」，或手动改一下价格再点空白处。`}`;
+    // 学类别：你点「出品する」时，读页面上的类别，记成这个来源类别的对应（乒乓球的不学）
+    if (!m.dry && m.cat?.key && !m.cat.inTT && !window.__mbrLearnF) {
+      window.__mbrLearnF = true;
+      document.addEventListener('click', e => {
+        const b = e.target.closest('button'); if (!b || b.textContent.trim() !== '出品する') return;
+        const c = [...document.querySelectorAll('div,p,span')].filter(x => x.childElementCount === 0 && vis(x) && !x.closest('li') && /\S\s*>\s*\S/.test(x.textContent) && x.textContent.length < 120)
+          .map(x => x.textContent.trim()).sort((a, b) => b.length - a.length)[0];
+        if (!c) return;
+        const path = c.split(/\s*>\s*/).filter(Boolean);
+        if (path.length < 2) return;
+        const mp = GM_getValue(CATMAP, {}); mp[m.cat.key] = { ...(mp[m.cat.key] || {}), f: { path, at: Date.now() } }; GM_setValue(CATMAP, mp);
+      }, true);
+    }
     // 全自动：标题、类别、配送都对，按钮也亮，就自己点出品
     const imgOk = photoCount() >= wantImg;
     if (!imgOk) tip = `<b style="color:#c00">图片少了 ${wantImg - photoCount()} 张（应该 ${wantImg} 张）</b>。` + tip;
@@ -1364,8 +1416,10 @@
     watchBackground('ヤフオク 出品页');
     const { m, t } = ct;
     const p = location.pathname;
-    const want = (t.cat ?? m.cat?.auc) ? (AUC_CATS[t.cat ?? m.cat?.auc] || '') : '';
-    if (!want) t.auto = false;   // 非乒乓球：类别要你手动选，不自动出品   // 例：'卓球 > ラバー'
+    const acat = t.cat ?? m.cat?.auc ?? '';
+    const aL = acat.startsWith('LA:') ? { id: acat.slice(3).split('|')[0], name: acat.slice(3).split('|').slice(1).join('|') } : null;
+    const want = aL ? (aL.name || '学过的类别') : acat ? (AUC_CATS[acat] || '') : '';
+    if (!want || (aL && m.cat?.vague)) t.auto = false;   // 非乒乓球：类别要你手动选，不自动出品   // 例：'卓球 > ラバー'
 
     // 完成页
     if (/完了/.test(document.title) || /出品が完了|出品しました/.test(document.body.innerText.slice(0, 3000))) {
@@ -1380,7 +1434,7 @@
       if (!want) return;
       // 只自动选一次。之后你自己再进类别页改别的，脚本不再插手
       if (sessionStorage.getItem('mbr_auc_cat_done_' + m.ts)) { toast('类别请自己选（脚本不再自动选）', '#888'); return; }
-      const wantId = AUC_CAT_IDS[t.cat] || AUC_CAT_IDS[m.cat?.auc] || '';
+      const wantId = aL ? String(aL.id) : AUC_CAT_IDS[acat] || '';
       const rowText = r => { let el = r; while (el && el.textContent.replace(/\s+/g, '').length < 10) el = el.parentElement; return (el?.textContent || '').normalize('NFKC').replace(/\s+/g, ' ').trim(); };
       const findRadio = () => {
         const radios = [...document.querySelectorAll('input[type=radio][name="category"]')];
@@ -2654,7 +2708,23 @@
       $('mp-g1').onchange = save; $('mp-g2').onchange = save; }
     const esc0 = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
     $('mp-watch').onclick = () => openWatch(ids => openBulk(ids));
+    const openCatMap = () => {
+      const mp = GM_getValue(CATMAP, {});
+      const V = document.createElement('div');
+      V.style.cssText = 'position:fixed;inset:60px;z-index:2147483647;background:#fff;border-radius:10px;box-shadow:0 4px 30px rgba(0,0,0,.5);display:flex;flex-direction:column;font-size:14px;color:#222';
+      const e = x => String(x ?? '').replace(/</g, '&lt;');
+      V.innerHTML = `<div style="display:flex;padding:10px 12px;border-bottom:1px solid #ddd"><b style="font-size:17px">学过的类别对应</b><span style="flex:1"></span><button id="cm-x" style="padding:5px 14px">关闭</button></div>
+        <div style="flex:1;overflow:auto;padding:8px 12px"><table style="width:100%;border-collapse:collapse">${Object.entries(mp).map(([k, v]) => `<tr style="border-bottom:1px solid #eee">
+          <td style="padding:5px">${e(k.replace(/^M:/, '煤炉 ').replace(/^F:/, 'フリマ ').replace(/^A:/, 'オク '))}</td>
+          <td style="padding:5px">フリマ → ${v.f ? e(v.f.path.join(' > ')) : '<span style="color:#aaa">没学</span>'}<br>オク → ${v.a ? e(v.a.name) : '<span style="color:#aaa">没学</span>'}</td>
+          <td><button data-k="${e(k)}">删除</button></td></tr>`).join('') || '<tr><td style="color:#888;padding:10px">还没有。非乒乓球商品出品时手动选一次类别，点出品后就会记在这里。</td></tr>'}</table></div>`;
+      document.body.appendChild(V);
+      V.querySelector('#cm-x').onclick = () => V.remove();
+      V.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { const m2 = GM_getValue(CATMAP, {}); delete m2[b.dataset.k]; GM_setValue(CATMAP, m2); b.closest('tr').remove(); });
+    };
     $('mp-special').onclick = () => specialMenu([
+      ['学过的类别对应（非乒乓球）', '#06c', () => openCatMap(),
+        '用途：非乒乓球商品往 Yahoo 出品时，第一次你在出品页手动选类别，点出品后脚本记住「煤炉这个类别 → フリマ / オク 选哪个」，以后同类自动选、可以全自动。<br>这里能看到所有记下的对应，选错了就删掉，下次会重新学。「その他」这种笼统的类别，就算学过也会退回半自动让你确认。'],
       ['销售分析', '#7a3', () => $('mp-ana').click(),
         '用途：看哪些商品卖得好、断货了、滞销、有人点赞没人买。<br>用法：先点「全量抓取」（要包含已售出），再点这里。第一次要识别主图，会等几分钟，之后很快。<br>4 个标签：畅销榜｜断货提醒（N 个月内卖过、现在没在卖）｜滞销｜有人看没人买。每个都能导出 CSV。点一行展开看每一件。'],
       ['批量操作（下架 / 删除 / 改价）', '#c50', () => openBulk(),
@@ -3424,7 +3494,7 @@
       const m = h.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
       let src = null; try { src = m && readSrcFlea(JSON.parse(m[1])); } catch (e) {}
       if (!src || !src.images.length) return { phase: 'fail', msg: '读不到旧商品的信息' };
-      const cat = mapCategory(src.crumbs, src.raw);
+      const cat = mapCategory(src.crumbs, src.raw, src);
       const mm = GM_getValue(MKEY, null);
       if (mm && (mm.phase === 'run' || mm.phase === 'wait') && mm.ts && Date.now() - mm.ts < 30 * 60e3) return { phase: 'fail', msg: '多平台出品正在运行，等它结束再再出品' };
       const runId = 'frl' + Date.now().toString(36);
