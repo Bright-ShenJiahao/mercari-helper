@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.95
+// @version      5.96
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -1378,6 +1378,8 @@
     // 类别选择页：在单选列表里找到要的类别，勾上，点「このカテゴリに出品」
     if (/topsubmit|category/i.test(p + location.search) || /カテゴリ選択/.test(document.title)) {
       if (!want) return;
+      // 只自动选一次。之后你自己再进类别页改别的，脚本不再插手
+      if (sessionStorage.getItem('mbr_auc_cat_done_' + m.ts)) { toast('类别请自己选（脚本不再自动选）', '#888'); return; }
       const wantId = AUC_CAT_IDS[t.cat] || AUC_CAT_IDS[m.cat?.auc] || '';
       const rowText = r => { let el = r; while (el && el.textContent.replace(/\s+/g, '').length < 10) el = el.parentElement; return (el?.textContent || '').normalize('NFKC').replace(/\s+/g, ' ').trim(); };
       const findRadio = () => {
@@ -1400,7 +1402,7 @@
       r.click();
       await sleep(rand(600, 1200));
       const go = await waitFor(() => [...document.querySelectorAll('input[type=submit],input[type=button],button,a')].find(b => /このカテゴリに出品/.test(b.value || b.textContent) && !b.disabled), 5000);
-      if (go) { toast(`已选类别「${want}」`, '#090'); go.click(); }
+      if (go) { sessionStorage.setItem('mbr_auc_cat_done_' + m.ts, '1'); toast(`已选类别「${want}」`, '#090'); go.click(); }
       else banner(`<b>ヤフオク 类别</b>：已勾「${want}」，请点「このカテゴリに出品」。`);
       return;
     }
