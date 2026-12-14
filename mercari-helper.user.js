@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.94
+// @version      5.95
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -270,6 +270,7 @@
     const leaf = crumbs[crumbs.length - 1] || '';
     const inTT = crumbs.includes('卓球');
     let flea = 'その他卓球用品';
+    if (!inTT) return { leaf, inTT, flea: '', ship: 'ship_delivery_yupacket', auc: '' };   // 不是乒乓球：类别不自动选，你手动选
     if (/ラバー/.test(leaf)) flea = 'ラバー';
     else if (/ラケット/.test(leaf)) flea = 'ラケット';
     else if (/ボール/.test(leaf)) flea = 'ボール';
@@ -751,7 +752,7 @@
             <label>起始编号<br><input id="mm-st" type="number" min="0" style="${inp};width:80px"></label>
             <button id="mm-gen" style="${inp};background:#06c;color:#fff;border:none;cursor:pointer">按编号生成全部标题</button>
           </div>
-          <div style="font-size:13px;color:#666;margin-top:4px">编号在所选平台之间连续；前缀留空 = 不加编号。煤炉类别：${crumbs.join(' > ') || '（没读到）'} → Yahoo 类别：卓球 > ${cat.flea}</div>
+          <div style="font-size:13px;color:#666;margin-top:4px">编号在所选平台之间连续；前缀留空 = 不加编号。煤炉类别：${crumbs.join(' > ') || '（没读到）'} → Yahoo 类别：${cat.flea ? '卓球 > ' + cat.flea : '<b style="color:#c00">不是乒乓球，Yahoo 的类别不自动选，出品时你手动选（自动退回半自动）</b>'}</div>
           <div style="margin-top:8px;font-size:14px">上货间隔：<input id="mm-gmin" type="number" min="5" style="${inp};width:70px"> ～ <input id="mm-gmax" type="number" min="5" style="${inp};width:70px"> 秒
             <span style="color:#888;font-size:13px">（在范围内随机；两个一样 = 固定间隔。用于自动出品的件与件之间）</span></div>
           <div id="mm-plats" style="margin-top:12px"></div>
@@ -821,10 +822,10 @@
             ${p.on && k === 'm' ? `<div style="margin-top:6px;display:flex;gap:16px;flex-wrap:wrap">
                 <span style="background:#ffe3c2;padding:2px 6px;border-radius:4px;font-weight:bold">配送：${sel('ms', k, M_SHIPS.slice(0, 2).map(x => [x, x]), p.mship)}</span></div>` : ''}
             ${p.on && k === 'f' ? `<div style="margin-top:6px;display:flex;gap:16px;flex-wrap:wrap">
-                <span>类别：スポーツ > 卓球 > ${sel('fc', k, FLEA_CATS.map(c => [c, c]), p.cat)}</span>
+                <span>类别：スポーツ > 卓球 > ${sel('fc', k, [['', '★非乒乓球（手动选类别）']].concat(FLEA_CATS.map(c => [c, c])), p.cat)}</span>
                 <span style="background:#ffe3c2;padding:2px 6px;border-radius:4px;font-weight:bold">配送：${sel('fs', k, Object.entries(FLEA_SHIPS), p.fship)}</span>${autoBox('f')}</div>` : ''}
             ${p.on && k === 'a' ? `<div style="margin-top:6px;display:flex;gap:16px;flex-wrap:wrap">
-                <span>类别：${sel('ac', k, Object.keys(AUC_CATS).map(c => [c, AUC_CATS[c]]), p.cat)}</span>
+                <span>类别：${sel('ac', k, [['', '★非乒乓球（手动选类别）']].concat(Object.keys(AUC_CATS).map(c => [c, AUC_CATS[c]])), p.cat)}</span>
                 <span style="background:#ffe3c2;padding:2px 6px;border-radius:4px;font-weight:bold">配送：${sel('as', k, Object.entries(AUC_SHIPS), p.ship)}</span>
                 <span style="color:#888;font-size:13px">结束日期自动选最晚的一天</span>${autoBox('a')}</div>` : ''}
             ${rows}</div>`;
@@ -1221,7 +1222,8 @@
     if (t.price) await touchSet(priceEl(), t.price);
 
     // 自动选类别：スポーツ > 卓球 > 子类别
-    const fcat = t.cat || m.cat?.flea || '';
+    const fcat = t.cat ?? m.cat?.flea ?? '';
+    if (!fcat) t.auto = false;   // 非乒乓球：类别要你手动选，不自动出品
     // ラケット 下面还要再选一层：标题里有「ペン」就选ペンホルダー，否则シェークハンド（跟ヤフオク同一个规则）
     const fsub = fcat === 'ラケット' ? (t.fsub || null) ?? (/ペン/.test(t.title) ? 'ペンホルダー' : 'シェークハンド')
       // バッグ、ケース 下面也分一层：按标题里的字判断
@@ -1316,7 +1318,7 @@
 
     let tip = m.dry
       ? `<b>试运行</b>（Yahoo!フリマ）：标题「${t.title}」价格 ${t.price}。检查完<b>不要出品</b>，点「跳过这件」继续。`
-      : `<b>Yahoo!フリマ</b> ${m.i + 1}/${m.tasks.length}：标题、价格已填${catOk ? '，类别已选「卓球 > ' + fcat + (fsub ? ' > ' + fsub : '') + '」' + (fshipOk ? '，<b style="color:#c00">配送「' + FLEA_SHIPS[fship] + '」请核对</b>' : '') : '，<b style="color:#c00">类别没选上，请手动选（' + (fcat ? target : 'スポーツ > 卓球 > …') + '）</b>'}。
+      : `<b>Yahoo!フリマ</b> ${m.i + 1}/${m.tasks.length}：标题、价格已填${catOk ? '，类别已选「卓球 > ' + fcat + (fsub ? ' > ' + fsub : '') + '」' + (fshipOk ? '，<b style="color:#c00">配送「' + FLEA_SHIPS[fship] + '」请核对</b>' : '') : (fcat ? '，<b style="color:#c00">类别没选上，请手动选（' + target + '）</b>' : '，<b style="color:#c00">不是乒乓球，请自己选类别</b>')}。
          ${btnOn() ? '请检查一下，没问题就点页面最下面的「<b>出品する</b>」。'
                    : `<b style="color:#c00">出品按钮还是灰的</b>${emp.length ? '，看起来没填：' + emp.join('、') : ''}。可以点「再试一次」，或手动改一下价格再点空白处。`}`;
     // 全自动：标题、类别、配送都对，按钮也亮，就自己点出品
@@ -1362,7 +1364,8 @@
     watchBackground('ヤフオク 出品页');
     const { m, t } = ct;
     const p = location.pathname;
-    const want = AUC_CATS[t.cat] || AUC_CATS[m.cat?.auc] || '';   // 例：'卓球 > ラバー'
+    const want = (t.cat ?? m.cat?.auc) ? (AUC_CATS[t.cat ?? m.cat?.auc] || '') : '';
+    if (!want) t.auto = false;   // 非乒乓球：类别要你手动选，不自动出品   // 例：'卓球 > ラバー'
 
     // 完成页
     if (/完了/.test(document.title) || /出品が完了|出品しました/.test(document.body.innerText.slice(0, 3000))) {
