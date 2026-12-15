@@ -4,7 +4,7 @@
 // @homepageURL  https://github.com/Bright-ShenJiahao/mercari-helper
 // @updateURL    https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/Bright-ShenJiahao/mercari-helper/main/mercari-helper.user.js
-// @version      5.97
+// @version      5.98
 // @description  メルカリ商品を Yahoo!フリマ・ヤフオクへ複製出品／一括再出品・一括削除。抓取全部商品、批量再出品、批量删除；一键复制到三个平台
 // @match        https://jp.mercari.com/*
 // @match        https://paypayfleamarket-sec.yahoo.co.jp/*
@@ -3276,7 +3276,7 @@
         <label><input type="checkbox" class="fp-st" value="CLOSE" checked> 停止中</label>
         <label><input type="checkbox" class="fp-st" value="SOLD"> 已售出</label>
 
-        <label>关键词 <input id="fp-kw" style="padding:4px 6px;border:1px solid #aaa;border-radius:4px;width:180px"></label>
+        <label>关键词 <input id="fp-kw" placeholder="ラバー 黒 / -中古 / 黒|赤" title="空格=同时包含；-词=排除；黒|赤=任意一个" style="padding:4px 6px;border:1px solid #aaa;border-radius:4px;width:200px"></label>
         <span id="fp-count" style="color:#666"></span></div>
       <div id="fp-row2" style="display:flex;gap:14px;align-items:center;padding:6px 12px;border-bottom:1px solid #eee;background:#fff8e1;flex-wrap:wrap">
         <b style="color:#a60">出品中的商品再筛选：</b>
@@ -3316,8 +3316,9 @@
       else $('fp-stale').style.display = 'none';
       $('fp-at').textContent = at ? `共 ${items.length} 条（${new Date(at).toLocaleString()} 抓取）` : '还没有抓取';
       const sts = [...W.querySelectorAll('.fp-st:checked')].map(c => c.value);
-      const kws = $('fp-kw').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      view = items.filter(r => sts.includes(r.status) && kws.every(k => r.title.toLowerCase().includes(k)));
+      const kws = norm($('fp-kw').value).toLowerCase().split(' ').filter(Boolean);
+      const kwOk = t => { t = norm(t).toLowerCase(); return kws.every(w => w.startsWith('-') && w.length > 1 ? !t.includes(w.slice(1)) : w.split('|').filter(Boolean).some(x => t.includes(x))); };
+      view = items.filter(r => sts.includes(r.status) && kwOk(r.title));
       const openOn = sts.includes('OPEN');
       $('fp-row2').style.display = openOn ? 'flex' : 'none';
       const dupOn = openOn && $('fp-dup').checked, neverOn = openOn && $('fp-never').checked;
